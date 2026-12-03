@@ -25,3 +25,6 @@ dist-ssr
 
 # Built APKs (scripts/build-android.ps1)
 dist-android/
+
+# Built Android APKs (scripts/build-android.ps1)
+dist-android/
