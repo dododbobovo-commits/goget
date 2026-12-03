@@ -32,6 +32,9 @@ async fn start(name: &str) -> (Arc<Node>, PathBuf) {
             relay_only: false,
             update_url: String::new(),
             check_updates: true,
+            stealth: false,
+            proxy_url: String::new(),
+            update_via_proxy: false,
         },
     )
     .unwrap();

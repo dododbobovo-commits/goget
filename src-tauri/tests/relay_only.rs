@@ -1,4 +1,4 @@
-//! "Only through the relay" mode over the real public relays (needs internet, opt-in):
+//! "Only through the relay" and stealth modes over the real public relays (needs internet, opt-in):
 //!     cargo test --release --test relay_only -- --ignored --nocapture
 
 use std::path::PathBuf;
@@ -9,7 +9,7 @@ use goget_lib::node::{Node, NodeConfig};
 use goget_lib::store::{Settings, save_json};
 use serde_json::Value;
 
-async fn start(name: &str, relay_only: bool) -> (Arc<Node>, String, PathBuf) {
+async fn start(name: &str, relay_only: bool, stealth: bool) -> (Arc<Node>, String, PathBuf) {
     let root = std::env::temp_dir().join(format!("goget-relay-{name}-{}", uuid::Uuid::new_v4()));
     let data = root.join("data");
     let dl = root.join("dl");
@@ -23,6 +23,14 @@ async fn start(name: &str, relay_only: bool) -> (Arc<Node>, String, PathBuf) {
             relay_only,
             update_url: String::new(),
             check_updates: true,
+            stealth,
+            // Optional: route the stealth node through an HTTP proxy (GOGET_TEST_PROXY).
+            proxy_url: if stealth {
+                std::env::var("GOGET_TEST_PROXY").unwrap_or_default()
+            } else {
+                String::new()
+            },
+            update_via_proxy: false,
         },
     )
     .unwrap();
@@ -80,8 +88,8 @@ fn accept_all(n: &Arc<Node>) {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore]
 async fn relay_only_never_goes_direct() {
-    let (a, a_id, _) = start("hidden", true).await;
-    let (b, b_id, _) = start("normal", false).await;
+    let (a, a_id, _) = start("hidden", true, false).await;
+    let (b, b_id, _) = start("normal", false, false).await;
     accept_all(&a);
     accept_all(&b);
     wait_for("both online", 30, || {
@@ -103,4 +111,32 @@ async fn relay_only_never_goes_direct() {
         assert_ne!(path, "direct", "relay-only peer was reached directly");
     }
     println!("path seen by the other side: {}", peer(&b, &a_id)["path"]);
+}
+
+/// Stealth: no plain DNS, so the stealth side must find the other one through pkarr over HTTPS,
+/// and the path stays on the relay.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore]
+async fn stealth_finds_peers_without_dns_and_stays_on_relay() {
+    let (a, a_id, _) = start("stealth", false, true).await;
+    let (b, b_id, _) = start("normal", false, false).await;
+    accept_all(&a);
+    accept_all(&b);
+    wait_for("both online", 30, || {
+        serde_json::to_value(a.snapshot()).unwrap()["homeRelay"].is_string()
+            && serde_json::to_value(b.snapshot()).unwrap()["homeRelay"].is_string()
+    })
+    .await;
+    // The stealth node dials: it can only learn b's relay from pkarr over HTTPS.
+    a.friend_request(&b_id).unwrap();
+    wait_for("favourites", 90, || {
+        peer(&a, &b_id)["favorite"] == true && peer(&b, &a_id)["favorite"] == true
+    })
+    .await;
+    b.connect(&a_id).unwrap();
+    wait_for("connected", 60, || peer(&b, &a_id)["state"] == "connected").await;
+    for _ in 0..10 {
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        assert_ne!(peer(&b, &a_id)["path"], "direct", "stealth peer was reached directly");
+    }
 }

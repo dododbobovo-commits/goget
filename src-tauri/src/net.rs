@@ -12,12 +12,41 @@ fn alpns() -> Vec<Vec<u8>> {
     vec![ALPN.to_vec(), SWARM_ALPN.to_vec()]
 }
 
-pub async fn bind(secret: SecretKey, relay_url: &str, relay_only: bool) -> Result<Endpoint> {
-    // N0 preset: rustls crypto provider, DNS/pkarr address lookup and the public relays.
-    let mut builder = Endpoint::builder(presets::N0)
-        .secret_key(secret)
-        .alpns(alpns());
-    let relays = parse_relays(relay_url)?;
+/// Network settings that shape the endpoint (all applied on restart).
+#[derive(Debug, Clone, Default)]
+pub struct NetOpts {
+    /// Empty = public relays; otherwise https URLs separated by commas.
+    pub relay_url: String,
+    /// No direct paths: peers see only the relay.
+    pub relay_only: bool,
+    /// Stealth: relay only, no mDNS, no plain-DNS lookups of peers (pkarr over HTTPS instead).
+    pub stealth: bool,
+    /// HTTP CONNECT proxy for everything iroh sends over HTTPS (relay, pkarr).
+    pub proxy_url: String,
+}
+
+pub async fn bind(secret: SecretKey, o: &NetOpts) -> Result<Endpoint> {
+    let mut builder = if o.stealth {
+        // Like the N0 preset, but peers are looked up through pkarr over HTTPS only: a plain DNS
+        // query `_iroh.<id>.dns.iroh.link` would tell the network whom we are looking for.
+        use iroh::address_lookup::{PkarrPublisher, PkarrResolver};
+        Endpoint::builder(presets::Minimal)
+            .address_lookup(PkarrPublisher::n0_dns())
+            .address_lookup(PkarrResolver::n0_dns())
+            .relay_mode(iroh::endpoint::default_relay_mode())
+    } else {
+        // N0 preset: rustls crypto provider, DNS/pkarr address lookup and the public relays.
+        Endpoint::builder(presets::N0)
+    }
+    .secret_key(secret)
+    .alpns(alpns());
+    if let Some(p) = parse_proxy(&o.proxy_url)? {
+        // The relay (and pkarr) are reached through the proxy; with relay-only that is all the
+        // traffic GoGet has. Proxy-side DNS: the relay host name is resolved by the proxy.
+        builder = builder.proxy_url(p);
+    }
+    let relay_only = o.relay_only || o.stealth;
+    let relays = parse_relays(&o.relay_url)?;
     if !relays.is_empty() {
         // Several relays = fallback: iroh picks the closest reachable one as home and still
         // reaches peers homed on any of the others.
@@ -26,7 +55,8 @@ pub async fn bind(secret: SecretKey, relay_url: &str, relay_only: bool) -> Resul
     if relay_only {
         // No UDP sockets: no hole punching and no direct paths, peers only ever see the relay.
         builder = builder.clear_ip_transports();
-    } else {
+    }
+    if !relay_only {
         // LAN discovery: two devices on the same Wi-Fi find each other even without internet.
         // Off in relay-only mode, where announcing our local address would defeat the point.
         builder = builder.address_lookup(
@@ -49,6 +79,26 @@ pub fn parse_relays(s: &str) -> Result<Vec<RelayUrl>> {
                 .with_context(|| format!("неверный адрес релея: {u}"))
         })
         .collect()
+}
+
+/// Proxy setting: empty = none, otherwise `http://[user:pass@]host:port` (HTTP CONNECT — what
+/// iroh supports; Xray / sing-box / v2rayN have an HTTP inbound, Tor has `HTTPTunnelPort`).
+pub fn parse_proxy(s: &str) -> Result<Option<url::Url>> {
+    let s = s.trim();
+    if s.is_empty() {
+        return Ok(None);
+    }
+    let u: url::Url = s.parse().with_context(|| format!("неверный адрес прокси: {s}"))?;
+    if !matches!(u.scheme(), "http" | "https") {
+        anyhow::bail!("нужен HTTP-прокси (http://адрес:порт); SOCKS не поддерживается");
+    }
+    if u.host_str().is_none_or(str::is_empty) || u.port_or_known_default().is_none() {
+        anyhow::bail!("в адресе прокси нужен хост и порт: {s}");
+    }
+    if u.path() != "/" || u.query().is_some() {
+        anyhow::bail!("адрес прокси — только http://хост:порт");
+    }
+    Ok(Some(u))
 }
 
 /// Test mode: localhost only, no relays, peers resolved through a shared in-memory table.
@@ -103,7 +153,18 @@ pub fn path_kind(conn: &Connection) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::parse_relays;
+    use super::{parse_proxy, parse_relays};
+
+    #[test]
+    fn proxy_setting() {
+        assert!(parse_proxy(" ").unwrap().is_none());
+        let p = parse_proxy("http://127.0.0.1:10809").unwrap().unwrap();
+        assert_eq!(p.port(), Some(10809));
+        assert!(parse_proxy("http://user:pw@proxy.lan:3128").unwrap().is_some());
+        assert!(parse_proxy("socks5://127.0.0.1:9050").is_err());
+        assert!(parse_proxy("127.0.0.1:8080").is_err());
+        assert!(parse_proxy("http://127.0.0.1:8080/path").is_err());
+    }
 
     #[test]
     fn relay_list() {

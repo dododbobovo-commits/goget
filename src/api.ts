@@ -136,6 +136,12 @@ export interface Settings {
   relayUrl: string;
   /** Never connect directly: peers see only the relay, not our IP. Applied on restart. */
   relayOnly: boolean;
+  /** Relay only + no mDNS + no plain-DNS peer lookups. Applied on restart. */
+  stealth: boolean;
+  /** HTTP proxy for the relay connection (http://host:port); empty = none. */
+  proxyUrl: string;
+  /** Fetch updates through proxyUrl as well. */
+  updateViaProxy: boolean;
   /** Own latest.json URL; empty = the project's GitHub Releases built into the app. */
   updateUrl: string;
   /** Check for a new version at start. */

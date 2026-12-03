@@ -52,6 +52,15 @@ pub struct Settings {
     /// Look for a new version at start (default on). Off = no request to the update server.
     #[serde(default = "yes")]
     pub check_updates: bool,
+    /// Stealth mode: relay only, no LAN announcements, no plain-DNS lookups. Applied on restart.
+    #[serde(default)]
+    pub stealth: bool,
+    /// HTTP proxy for the relay connection (`http://host:port`); empty = none.
+    #[serde(default)]
+    pub proxy_url: String,
+    /// Download updates through `proxy_url` too.
+    #[serde(default)]
+    pub update_via_proxy: bool,
 }
 
 fn yes() -> bool {
@@ -80,6 +89,9 @@ impl Settings {
             relay_only: false,
             update_url: String::new(),
             check_updates: true,
+            stealth: false,
+            proxy_url: String::new(),
+            update_via_proxy: false,
         }
     }
 }

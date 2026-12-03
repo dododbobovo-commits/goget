@@ -28,12 +28,22 @@ pub fn report<R: Runtime>(_app: &AppHandle<R>, _busy: usize) {
 /// Android: fetch an HTTPS URL into the app cache through the system TLS stack (no extra TLS
 /// code in the APK). Blocking; call from `spawn_blocking`.
 #[cfg(target_os = "android")]
-pub fn download<R: Runtime>(app: &AppHandle<R>, url: &str, name: &str) -> anyhow::Result<std::path::PathBuf> {
+pub fn download<R: Runtime>(
+    app: &AppHandle<R>,
+    url: &str,
+    name: &str,
+    proxy: Option<&url::Url>,
+) -> anyhow::Result<std::path::PathBuf> {
     use tauri::Manager;
     #[derive(serde::Serialize)]
+    #[serde(rename_all = "camelCase")]
     struct Args<'a> {
         url: &'a str,
         name: &'a str,
+        proxy_host: Option<String>,
+        proxy_port: Option<u16>,
+        proxy_user: Option<String>,
+        proxy_pass: Option<String>,
     }
     #[derive(serde::Deserialize)]
     struct Out {
@@ -44,7 +54,19 @@ pub fn download<R: Runtime>(app: &AppHandle<R>, url: &str, name: &str) -> anyhow
         .ok_or_else(|| anyhow::anyhow!("плагин не загружен"))?;
     let out: Out = h
         .0
-        .run_mobile_plugin("download", Args { url, name })
+        .run_mobile_plugin(
+            "download",
+            Args {
+                url,
+                name,
+                proxy_host: proxy.and_then(|p| p.host_str().map(String::from)),
+                proxy_port: proxy.and_then(|p| p.port_or_known_default()),
+                proxy_user: proxy
+                    .filter(|p| !p.username().is_empty())
+                    .map(|p| p.username().to_string()),
+                proxy_pass: proxy.and_then(|p| p.password().map(String::from)),
+            },
+        )
         .map_err(|e| anyhow::anyhow!("загрузка не удалась: {e}"))?;
     Ok(out.path.into())
 }

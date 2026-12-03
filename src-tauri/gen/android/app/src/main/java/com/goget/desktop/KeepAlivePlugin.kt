@@ -9,7 +9,12 @@ import app.tauri.plugin.JSObject
 import app.tauri.plugin.Plugin
 import java.io.File
 import java.net.HttpURLConnection
+import java.net.Authenticator
+import java.net.InetSocketAddress
+import java.net.PasswordAuthentication
+import java.net.Proxy
 import java.net.URL
+import java.net.URLDecoder
 
 @InvokeArg
 class SetActiveArgs {
@@ -22,6 +27,11 @@ class DownloadArgs {
   lateinit var url: String
   /** File name inside the app cache directory. */
   lateinit var name: String
+  /** Optional HTTP proxy ("use the proxy for updates" in Settings). */
+  var proxyHost: String? = null
+  var proxyPort: Int? = null
+  var proxyUser: String? = null
+  var proxyPass: String? = null
 }
 
 /**
@@ -49,11 +59,26 @@ class KeepAlivePlugin(private val activity: Activity) : Plugin(activity) {
         val safe = args.name.replace(Regex("[^A-Za-z0-9._-]"), "_")
         val dir = File(activity.cacheDir, "updates").apply { mkdirs() }
         val out = File(dir, safe)
+        val host = args.proxyHost
+        val proxy = if (host != null && args.proxyPort != null)
+          Proxy(Proxy.Type.HTTP, InetSocketAddress.createUnresolved(host, args.proxyPort!!))
+        else Proxy.NO_PROXY
+        val user = args.proxyUser
+        if (proxy != Proxy.NO_PROXY && user != null) {
+          // HTTPS through a proxy = CONNECT tunnel; allow Basic auth for it.
+          System.setProperty("jdk.http.auth.tunneling.disabledSchemes", "")
+          val u = URLDecoder.decode(user, "UTF-8")
+          val p = URLDecoder.decode(args.proxyPass ?: "", "UTF-8").toCharArray()
+          Authenticator.setDefault(object : Authenticator() {
+            override fun getPasswordAuthentication(): PasswordAuthentication? =
+              if (requestorType == Authenticator.RequestorType.PROXY) PasswordAuthentication(u, p) else null
+          })
+        }
         var url = URL(args.url)
         var conn: HttpURLConnection
         var hops = 0
         while (true) {
-          conn = url.openConnection() as HttpURLConnection
+          conn = url.openConnection(proxy) as HttpURLConnection
           conn.instanceFollowRedirects = false
           conn.connectTimeout = 15000
           conn.readTimeout = 30000

@@ -1988,6 +1988,7 @@ dependencies = [
  "tokio",
  "tracing",
  "tracing-subscriber",
+ "url",
  "uuid",
  "walkdir",
  "windows-sys 0.61.2",

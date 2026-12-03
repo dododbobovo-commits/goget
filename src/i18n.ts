@@ -339,6 +339,17 @@ const EN: Record<string, string> = {
   "Установить {v} и перезапустить": "Install {v} and restart",
   "Доступна версия {v}": "Version {v} is available",
   "Позже": "Later",
+  "Скрытный режим": "Stealth mode",
+  "Для сетей с DPI — «Скрытный режим» и прокси: снаружи виден только HTTPS к релею или к прокси. Объём передач всё равно виден.":
+    "For networks with DPI: stealth mode and a proxy — from outside only HTTPS to the relay or the proxy is visible. Transfer volume is still visible.",
+  "Для сетей с DPI: только релей, без объявлений в локальной сети и без открытых DNS-запросов о собеседниках. Снаружи виден только HTTPS к релею. Лучше вместе с прокси и своим релеем. Нужен перезапуск.":
+    "For networks with DPI: relay only, no LAN announcements and no plain DNS lookups of peers. From outside it is just HTTPS to the relay. Best with a proxy and your own relay. Restart required.",
+  "Прокси": "Proxy",
+  "HTTP-прокси для соединения с релеем: Xray, sing-box, v2rayN (HTTP-вход) или Tor (HTTPTunnelPort). SOCKS не поддерживается. Прямые соединения через прокси не идут — включите «Только через релей» или скрытный режим. Нужен перезапуск.":
+    "HTTP proxy for the relay connection: Xray, sing-box, v2rayN (HTTP inbound) or Tor (HTTPTunnelPort). SOCKS is not supported. Direct connections do not use the proxy — turn on “Relay only” or stealth mode. Restart required.",
+  "Использовать настроенный прокси для загрузки обновлений": "Use the configured proxy to download updates",
+  "Проверка версии и скачивание установщика пойдут через прокси, а не напрямую к GitHub.":
+    "The version check and the installer download go through the proxy instead of straight to GitHub.",
   "Обновить": "Update",
   "Файл получен": "File received",
   "Файлы идут напрямую между устройствами, шифруются (QUIC + TLS 1.3), подписываются ключом отправителя и сверяются по BLAKE3.":

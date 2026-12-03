@@ -68,7 +68,7 @@ export function installDevMock() {
       case "get_state":
         return state;
       case "get_settings":
-        return { name: "Я", downloadDir: "/storage/emulated/0/Download/GoGet", relayUrl: "", relayOnly: false, updateUrl: "", checkUpdates: true };
+        return { name: "Я", downloadDir: "/storage/emulated/0/Download/GoGet", relayUrl: "", relayOnly: false, updateUrl: "", checkUpdates: true, stealth: false, proxyUrl: "", updateViaProxy: false };
       case "update_available_source":
         return true;
       case "check_update":

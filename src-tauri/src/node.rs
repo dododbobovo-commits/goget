@@ -575,7 +575,18 @@ impl Node {
         let local = cfg.local.is_some();
         let endpoint = match cfg.local {
             Some(lookup) => net::bind_local(secret.clone(), lookup).await?,
-            None => net::bind(secret.clone(), &settings.relay_url, settings.relay_only).await?,
+            None => {
+                net::bind(
+                    secret.clone(),
+                    &net::NetOpts {
+                        relay_url: settings.relay_url.clone(),
+                        relay_only: settings.relay_only,
+                        stealth: settings.stealth,
+                        proxy_url: settings.proxy_url.clone(),
+                    },
+                )
+                .await?
+            }
         };
         let my_id = endpoint.id();
         info!(%my_id, "endpoint bound");
@@ -683,6 +694,12 @@ impl Node {
             .collect::<Vec<_>>()
             .join(", ");
         s.update_url = s.update_url.trim().to_string();
+        s.proxy_url = net::parse_proxy(&s.proxy_url)?
+            .map(|u| u.to_string().trim_end_matches('/').to_string())
+            .unwrap_or_default();
+        if s.proxy_url.is_empty() {
+            s.update_via_proxy = false;
+        }
         if !s.update_url.is_empty() && !s.update_url.starts_with("https://") {
             bail!("адрес обновлений должен начинаться с https://");
         }
@@ -1913,7 +1930,7 @@ impl Node {
         let st = &inner.settings;
         let _ = writeln!(
             r,
-            "Сеть: {} · релеи: {} · только через релей: {}",
+            "Сеть: {} · релеи: {} · только через релей: {} · скрытный режим: {} · прокси: {}",
             if self.local {
                 "тестовая"
             } else {
@@ -1924,7 +1941,10 @@ impl Node {
             } else {
                 format!("свои ({})", st.relay_url.split(',').count())
             },
-            st.relay_only
+            st.relay_only,
+            st.stealth,
+            // Only whether one is set: the address may name the user's own server.
+            if st.proxy_url.is_empty() { "нет" } else { "задан" }
         );
         let _ = writeln!(
             r,

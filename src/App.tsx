@@ -466,7 +466,8 @@ function SettingsModal({ onClose, welcome }: { onClose: () => void; welcome: boo
             <label className="flex cursor-pointer items-start gap-2.5 rounded-[var(--radius-ctl)] border border-line p-2.5 hover:bg-hover">
               <input
                 type="checkbox"
-                checked={s.relayOnly}
+                checked={s.relayOnly || s.stealth}
+                disabled={s.stealth}
                 onChange={(e) => setS({ ...s, relayOnly: e.target.checked })}
                 className="mt-0.5 h-4 w-4 shrink-0 cursor-pointer accent-[var(--color-accent)]"
               />
@@ -475,6 +476,46 @@ function SettingsModal({ onClose, welcome }: { onClose: () => void; welcome: boo
                 <span className="block text-mute">
                   {tr("Собеседники видят адрес релея, а не ваш. Данные по-прежнему шифруются из конца в конец, но скорость ниже, а поиск в локальной сети выключается. Нужен перезапуск.")}
                 </span>
+              </span>
+            </label>
+            <label className="flex cursor-pointer items-start gap-2.5 rounded-[var(--radius-ctl)] border border-line p-2.5 hover:bg-hover">
+              <input
+                type="checkbox"
+                checked={s.stealth}
+                onChange={(e) => setS({ ...s, stealth: e.target.checked })}
+                className="mt-0.5 h-4 w-4 shrink-0 cursor-pointer accent-[var(--color-accent)]"
+              />
+              <span className="text-xs leading-snug">
+                <span className="font-medium text-ink">{tr("Скрытный режим")}</span>
+                <span className="block text-mute">
+                  {tr("Для сетей с DPI: только релей, без объявлений в локальной сети и без открытых DNS-запросов о собеседниках. Снаружи виден только HTTPS к релею. Лучше вместе с прокси и своим релеем. Нужен перезапуск.")}
+                </span>
+              </span>
+            </label>
+            <Field
+              label={tr("Прокси")}
+              hint={tr("HTTP-прокси для соединения с релеем: Xray, sing-box, v2rayN (HTTP-вход) или Tor (HTTPTunnelPort). SOCKS не поддерживается. Прямые соединения через прокси не идут — включите «Только через релей» или скрытный режим. Нужен перезапуск.")}
+            >
+              <input
+                autoComplete="off"
+                value={s.proxyUrl}
+                placeholder="http://127.0.0.1:10809"
+                spellCheck={false}
+                onChange={(e) => setS({ ...s, proxyUrl: e.target.value })}
+                className={`${input} font-mono text-xs`}
+              />
+            </Field>
+            <label className={`flex items-start gap-2 ${s.proxyUrl.trim() ? "cursor-pointer" : "opacity-50"}`}>
+              <input
+                type="checkbox"
+                checked={s.updateViaProxy && !!s.proxyUrl.trim()}
+                disabled={!s.proxyUrl.trim()}
+                onChange={(e) => setS({ ...s, updateViaProxy: e.target.checked })}
+                className="mt-0.5 h-4 w-4 shrink-0 cursor-pointer accent-[var(--color-accent)]"
+              />
+              <span className="text-xs leading-snug">
+                <span className="font-medium text-ink">{tr("Использовать настроенный прокси для загрузки обновлений")}</span>
+                <span className="block text-mute">{tr("Проверка версии и скачивание установщика пойдут через прокси, а не напрямую к GitHub.")}</span>
               </span>
             </label>
             <div className="grid grid-cols-2 gap-2">
@@ -571,6 +612,7 @@ function PrivacyNote() {
           </li>
           <li>{tr("В локальной сети GoGet объявляет свой ID через mDNS, чтобы соседи находили вас без интернета.")}</li>
           <li>{tr("GoGet — это не Tor: от провайдера и спецслужб он не прячет сам факт соединения.")}</li>
+          <li>{tr("Для сетей с DPI — «Скрытный режим» и прокси: снаружи виден только HTTPS к релею или к прокси. Объём передач всё равно виден.")}</li>
         </ul>
       )}
     </div>

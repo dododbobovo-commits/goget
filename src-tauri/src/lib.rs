@@ -1,7 +1,7 @@
 pub mod diag;
 pub mod files;
 mod keepalive;
-mod net;
+pub mod net;
 pub mod node;
 mod platform;
 pub mod proto;
@@ -160,6 +160,15 @@ async fn update_endpoint(n: &State<'_, AppNode>) -> Res<String> {
         .ok_or_else(|| "адрес обновлений не задан в настройках".to_string())
 }
 
+/// The proxy for update downloads, when the user ticked "use the proxy for updates".
+async fn update_proxy(n: &State<'_, AppNode>) -> Res<Option<url::Url>> {
+    let s = n.get().await?.settings();
+    if !s.update_via_proxy {
+        return Ok(None);
+    }
+    net::parse_proxy(&s.proxy_url).map_err(err)
+}
+
 /// Whether this build knows where to look for updates (built-in or user URL).
 #[tauri::command]
 async fn update_available_source(n: State<'_, AppNode>) -> Res<bool> {
@@ -172,8 +181,11 @@ async fn android_latest(
     n: &State<'_, AppNode>,
 ) -> Res<Option<(update::Latest, update::PlatformFile)>> {
     let url = update_endpoint(n).await?;
+    let proxy = update_proxy(n).await?;
     let a = app.clone();
-    let path = tokio::task::spawn_blocking(move || keepalive::download(&a, &url, "latest.json"))
+    let path = tokio::task::spawn_blocking(move || {
+        keepalive::download(&a, &url, "latest.json", proxy.as_ref())
+    })
         .await
         .map_err(es)?
         .map_err(|e| format!("не удалось проверить обновления: {e}"))?;
@@ -213,10 +225,14 @@ async fn find_update(
     let url = url
         .parse()
         .map_err(|_| "неверный адрес обновлений".to_string())?;
-    app.updater_builder()
+    let mut b = app
+        .updater_builder()
         .endpoints(vec![url])
-        .map_err(|e| e.to_string())?
-        .build()
+        .map_err(|e| e.to_string())?;
+    if let Some(p) = update_proxy(n).await? {
+        b = b.proxy(p);
+    }
+    b.build()
         .map_err(|e| e.to_string())?
         .check()
         .await
@@ -272,7 +288,8 @@ async fn install_update(app: tauri::AppHandle, n: State<'_, AppNode>) -> Res<()>
         let a = app.clone();
         let url = file.url.clone();
         let n2 = name.clone();
-        let tmp = tokio::task::spawn_blocking(move || keepalive::download(&a, &url, &n2))
+        let proxy = update_proxy(&n).await?;
+        let tmp = tokio::task::spawn_blocking(move || keepalive::download(&a, &url, &n2, proxy.as_ref()))
             .await
             .map_err(es)?
             .map_err(es)?;
