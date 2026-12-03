@@ -45,6 +45,10 @@ pub struct Settings {
     /// our IP address. Slower; applied on restart.
     #[serde(default)]
     pub relay_only: bool,
+    /// Where to look for signed updates (latest.json). Empty = never check — no request leaves
+    /// the device unless the user (or whoever distributes the build) sets it.
+    #[serde(default)]
+    pub update_url: String,
 }
 
 impl Settings {
@@ -67,6 +71,7 @@ impl Settings {
             download_dir: dl.to_string_lossy().into_owned(),
             relay_url: String::new(),
             relay_only: false,
+            update_url: String::new(),
         }
     }
 }
@@ -106,6 +111,9 @@ pub struct OwnedRoom {
     #[serde(default = "default_slots")]
     pub max_members: u32,
     pub members: BTreeMap<String, MemberStatus>,
+    /// Someone who joins later automatically gets the room's most recent build.
+    #[serde(default)]
+    pub give_latest: bool,
 }
 
 fn default_slots() -> u32 {
@@ -131,17 +139,132 @@ pub struct Rooms {
     pub joined: Vec<JoinedRoom>,
 }
 
+/// Version of the on-disk format. Every file is written as
+/// `{"schemaVersion": N, "data": …}` or, encrypted, `{"schemaVersion": N, "enc": "<hex>"}`.
+/// Files from before versioning (a bare value) count as version 0.
+pub const SCHEMA_VERSION: u32 = 1;
+
+/// Plain (unencrypted) versioned file — settings and tests.
 pub fn load_json<T: DeserializeOwned>(path: &Path) -> Option<T> {
-    let s = fs::read_to_string(path).ok()?;
-    serde_json::from_str(&s).ok()
+    Vault::plain().load(path)
 }
 
 /// Write via a temp file + rename so a crash never leaves a half-written file.
 pub fn save_json<T: Serialize>(path: &Path, value: &T) -> Result<()> {
-    let tmp = path.with_extension("tmp");
-    fs::write(&tmp, serde_json::to_vec_pretty(value)?)?;
-    fs::rename(&tmp, path)?;
-    Ok(())
+    Vault::plain().save(path, value)
+}
+
+/// Reads and writes the app's JSON files: schema version, migrations and (with a key)
+/// ChaCha20-Poly1305 encryption. The key is derived from the identity key, which itself lives in
+/// the OS credential vault on desktops — so a copied data folder or a backup does not reveal
+/// names, rooms, chat-less history or answers without that vault.
+pub struct Vault {
+    key: Option<[u8; 32]>,
+}
+
+impl Vault {
+    pub fn plain() -> Self {
+        Vault { key: None }
+    }
+
+    pub fn for_identity(secret: &SecretKey) -> Self {
+        Vault {
+            key: Some(blake3::derive_key(
+                "goget 2026-12 storage encryption v1",
+                &secret.to_bytes(),
+            )),
+        }
+    }
+
+    pub fn load<T: DeserializeOwned>(&self, path: &Path) -> Option<T> {
+        let raw = fs::read(path).ok()?;
+        let v = match self.open(&raw) {
+            Ok(v) => v,
+            Err(e) => {
+                // Keep the unreadable file for a manual look instead of overwriting it later.
+                let bak = path.with_extension("unreadable");
+                let _ = fs::copy(path, &bak);
+                tracing::warn!("{}: {e:#}; kept as {}", path.display(), bak.display());
+                return None;
+            }
+        };
+        serde_json::from_value(v).ok()
+    }
+
+    /// Envelope → migrated plain value.
+    fn open(&self, raw: &[u8]) -> Result<serde_json::Value> {
+        let v: serde_json::Value = serde_json::from_slice(raw).context("не JSON")?;
+        let (version, data) = match v.get("schemaVersion").and_then(|x| x.as_u64()) {
+            Some(n) => {
+                let n = n as u32;
+                if let Some(enc) = v.get("enc").and_then(|e| e.as_str()) {
+                    (n, self.decrypt(enc)?)
+                } else {
+                    (n, v.get("data").cloned().unwrap_or(serde_json::Value::Null))
+                }
+            }
+            None => (0, v),
+        };
+        if version > SCHEMA_VERSION {
+            // Written by a newer GoGet: read what we understand (unknown fields are ignored).
+            tracing::warn!("data written by a newer GoGet (schema {version})");
+        }
+        Ok(migrate(version, data))
+    }
+
+    pub fn save<T: Serialize>(&self, path: &Path, value: &T) -> Result<()> {
+        let data = serde_json::to_value(value)?;
+        let env = match &self.key {
+            Some(_) => {
+                serde_json::json!({ "schemaVersion": SCHEMA_VERSION, "enc": self.encrypt(&data)? })
+            }
+            None => serde_json::json!({ "schemaVersion": SCHEMA_VERSION, "data": data }),
+        };
+        let tmp = path.with_extension("tmp");
+        fs::write(&tmp, serde_json::to_vec_pretty(&env)?)?;
+        fs::rename(&tmp, path)?;
+        Ok(())
+    }
+
+    fn encrypt(&self, v: &serde_json::Value) -> Result<String> {
+        use chacha20poly1305::aead::{Aead, KeyInit};
+        let key = self.key.context("нет ключа")?;
+        let cipher = chacha20poly1305::ChaCha20Poly1305::new((&key).into());
+        let nonce: [u8; 12] = rand::random();
+        let ct = cipher
+            .encrypt((&nonce).into(), serde_json::to_vec(v)?.as_slice())
+            .map_err(|_| anyhow::anyhow!("шифрование не удалось"))?;
+        let mut out = nonce.to_vec();
+        out.extend_from_slice(&ct);
+        Ok(hex::encode(out))
+    }
+
+    fn decrypt(&self, enc: &str) -> Result<serde_json::Value> {
+        use chacha20poly1305::aead::{Aead, KeyInit};
+        let key = self.key.context("файл зашифрован, а ключа нет")?;
+        let raw = hex::decode(enc).context("повреждён")?;
+        anyhow::ensure!(raw.len() > 12, "повреждён");
+        let cipher = chacha20poly1305::ChaCha20Poly1305::new((&key).into());
+        let (nonce, ct) = raw.split_at(12);
+        let pt = cipher
+            .decrypt(nonce.into(), ct)
+            .map_err(|_| anyhow::anyhow!("не расшифровывается этим ключом"))?;
+        Ok(serde_json::from_slice(&pt)?)
+    }
+}
+
+/// Upgrade a file's content step by step to [`SCHEMA_VERSION`]. Add a branch per new version;
+/// never change an old one.
+fn migrate(mut version: u32, mut v: serde_json::Value) -> serde_json::Value {
+    while version < SCHEMA_VERSION {
+        v = match version {
+            // 0 → 1: only the envelope was added; content is unchanged.
+            0 => v,
+            _ => v,
+        };
+        version += 1;
+    }
+    v
 }
 
 const KEYRING_SERVICE: &str = "GoGet";
@@ -255,4 +378,67 @@ fn write_private(path: &Path, content: &str) -> Result<()> {
     // %APPDATA% is already restricted to the current user by default ACLs.
     fs::write(path, content)?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn dir() -> PathBuf {
+        let d = std::env::temp_dir().join(format!("goget-store-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    #[test]
+    fn reads_files_from_before_versioning() {
+        let d = dir();
+        let p = d.join("history.json");
+        fs::write(&p, r#"[{"a":1},{"a":2}]"#).unwrap();
+        let v: Vec<serde_json::Value> = load_json(&p).unwrap();
+        assert_eq!(v.len(), 2);
+        // Rewritten with an envelope, still readable.
+        save_json(&p, &v).unwrap();
+        let raw: serde_json::Value = serde_json::from_slice(&fs::read(&p).unwrap()).unwrap();
+        assert_eq!(raw["schemaVersion"], SCHEMA_VERSION);
+        let again: Vec<serde_json::Value> = load_json(&p).unwrap();
+        assert_eq!(again, v);
+    }
+
+    #[test]
+    fn encrypted_roundtrip_and_wrong_key() {
+        let d = dir();
+        let p = d.join("contacts.json");
+        let me = Vault::for_identity(&SecretKey::generate());
+        let data = serde_json::json!({ "names": ["Аня", "Миша"] });
+        me.save(&p, &data).unwrap();
+        let text = fs::read_to_string(&p).unwrap();
+        assert!(!text.contains("Аня"), "plaintext on disk");
+        assert_eq!(me.load::<serde_json::Value>(&p).unwrap(), data);
+        // Another key (or no key) cannot read it; the file is kept aside, not lost.
+        let other = Vault::for_identity(&SecretKey::generate());
+        assert!(other.load::<serde_json::Value>(&p).is_none());
+        assert!(load_json::<serde_json::Value>(&p).is_none());
+        assert!(p.with_extension("unreadable").exists());
+        // An old plaintext file is still read by an encrypting vault (upgrade path).
+        let q = d.join("rooms.json");
+        fs::write(&q, r#"{"owned":[]}"#).unwrap();
+        assert_eq!(
+            me.load::<serde_json::Value>(&q).unwrap()["owned"],
+            serde_json::json!([])
+        );
+    }
+
+    #[test]
+    fn newer_schema_is_read_tolerantly() {
+        let d = dir();
+        let p = d.join("settings.json");
+        fs::write(
+            &p,
+            r#"{"schemaVersion": 99, "data": {"x": 1, "future": true}}"#,
+        )
+        .unwrap();
+        let v: serde_json::Value = load_json(&p).unwrap();
+        assert_eq!(v["x"], 1);
+    }
 }

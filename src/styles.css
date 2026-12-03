@@ -27,8 +27,9 @@
   --animate-toast: toast-in 180ms ease-out;
 }
 
+/* Theme: follows the system unless the user picked one in settings (html[data-theme]). */
 @media (prefers-color-scheme: light) {
-  :root {
+  :root:not([data-theme="dark"]) {
     --color-bg: #f3f4f7;
     --color-panel: #ffffff;
     --color-raised: #f0f2f5;
@@ -42,6 +43,31 @@
     --color-ok: #137343;
     --color-warn: #8a5a00;
     --color-bad: #c02c3a;
+  }
+}
+:root[data-theme="light"] {
+  --color-bg: #f3f4f7;
+  --color-panel: #ffffff;
+  --color-raised: #f0f2f5;
+  --color-hover: #e7eaf0;
+  --color-line: #dde1e8;
+  --color-ink: #161a22;
+  --color-dim: #4c5463;
+  --color-mute: #5f6774;
+  --color-accent: #2f6fed;
+  --color-accent-text: #1f5bd4;
+  --color-ok: #137343;
+  --color-warn: #8a5a00;
+  --color-bad: #c02c3a;
+}
+/* Respect "reduce motion" (WCAG 2.3.3). */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
   }
 }
 

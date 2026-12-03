@@ -14,8 +14,29 @@ val tauriProperties = Properties().apply {
     }
 }
 
+// GOGET_RELEASE_SIGNING: release key from keystore.properties (next to this project, never
+// committed) or the GOGET_KEYSTORE* environment variables in CI. Without either, release builds
+// fall back to the local debug key — fine for testers, not for a store.
+val keystoreProps = Properties().apply {
+    val f = rootProject.file("keystore.properties")
+    if (f.exists()) f.inputStream().use { load(it) }
+}
+fun signingValue(prop: String, env: String): String? =
+    keystoreProps.getProperty(prop) ?: System.getenv(env)?.takeIf { it.isNotBlank() }
+val releaseStore = signingValue("storeFile", "GOGET_KEYSTORE")
+
 android {
     compileSdk = 37
+    signingConfigs {
+        if (releaseStore != null) {
+            create("release") {
+                storeFile = file(releaseStore)
+                storePassword = signingValue("storePassword", "GOGET_KEYSTORE_PASSWORD")
+                keyAlias = signingValue("keyAlias", "GOGET_KEY_ALIAS")
+                keyPassword = signingValue("keyPassword", "GOGET_KEY_PASSWORD")
+            }
+        }
+    }
     namespace = "com.goget.desktop"
     defaultConfig {
         manifestPlaceholders["usesCleartextTraffic"] = "false"
@@ -39,8 +60,8 @@ android {
             }
         }
         getByName("release") {
-            // GOGET_DEBUG_SIGNING: test builds only
-            signingConfig = signingConfigs.getByName("debug")
+            // GOGET_DEBUG_SIGNING: the debug key is only a fallback for test builds.
+            signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
             optimization {
                enable = true
             }

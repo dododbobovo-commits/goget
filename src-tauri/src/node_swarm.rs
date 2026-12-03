@@ -484,8 +484,8 @@ fn schedule(node: &Shared, sid: &str) {
             budget,
         )
     };
-    let endgame_on = picks.is_empty()
-        && s.have.len() - s.have.count() <= s.requested.len() + s.endgame.len();
+    let endgame_on =
+        picks.is_empty() && s.have.len() - s.have.count() <= s.requested.len() + s.endgame.len();
     for (piece, key) in picks {
         if let Some(l) = s.links.get_mut(&key)
             && l.tx

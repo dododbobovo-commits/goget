@@ -1,7 +1,8 @@
 # One-time adjustments to the generated Android project (src-tauri\gen\android):
 #  * network-state permissions iroh uses to pick paths / detect network changes;
-#  * sign the release build with the local debug key so it installs on a test phone without a
-#    separate release keystore (replace with a real signing config before publishing anywhere);
+#  * foreground-service permissions and the TransferService declaration;
+#  * release signing falls back to the local debug key when no keystore.properties / GOGET_KEYSTORE
+#    is configured (see docs/RELEASE.md);
 #  * R8 keep rules for ML Kit: without them the release build crashes as soon as the QR scanner
 #    analyses its first camera frame.
 $ErrorActionPreference = 'Stop'
@@ -9,10 +10,16 @@ $root = Join-Path (Split-Path $PSScriptRoot -Parent) 'src-tauri\gen\android'
 
 $manifest = Join-Path $root 'app\src\main\AndroidManifest.xml'
 $m = [IO.File]::ReadAllText($manifest)
-foreach ($perm in 'android.permission.ACCESS_NETWORK_STATE', 'android.permission.ACCESS_WIFI_STATE', 'android.permission.CHANGE_WIFI_MULTICAST_STATE') {
+foreach ($perm in 'android.permission.ACCESS_NETWORK_STATE', 'android.permission.ACCESS_WIFI_STATE', 'android.permission.CHANGE_WIFI_MULTICAST_STATE',
+  'android.permission.FOREGROUND_SERVICE', 'android.permission.FOREGROUND_SERVICE_DATA_SYNC', 'android.permission.WAKE_LOCK', 'android.permission.POST_NOTIFICATIONS') {
   if ($m -notmatch [regex]::Escape($perm)) {
     $m = $m -replace '(<manifest[^>]*>)', "`$1`n    <uses-permission android:name=`"$perm`" />"
   }
+}
+# Foreground service that keeps transfers alive with the screen off (TransferService.kt).
+if ($m -notmatch 'GOGET_TRANSFER_SERVICE') {
+  $svc = "        <!-- GOGET_TRANSFER_SERVICE: keeps transfers alive with the screen off -->`n        <service android:name=`".TransferService`" android:exported=`"false`" android:foregroundServiceType=`"dataSync`" />`n"
+  $m = ([regex]'(\s*<provider)').Replace($m, ("`n" + $svc + '$1'), 1)
 }
 [IO.File]::WriteAllText($manifest, $m)
 

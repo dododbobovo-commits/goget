@@ -17,15 +17,38 @@ pub async fn bind(secret: SecretKey, relay_url: &str, relay_only: bool) -> Resul
     let mut builder = Endpoint::builder(presets::N0)
         .secret_key(secret)
         .alpns(alpns());
-    if !relay_url.trim().is_empty() {
-        let url: RelayUrl = relay_url.trim().parse().context("неверный адрес релея")?;
-        builder = builder.relay_mode(RelayMode::custom([url]));
+    let relays = parse_relays(relay_url)?;
+    if !relays.is_empty() {
+        // Several relays = fallback: iroh picks the closest reachable one as home and still
+        // reaches peers homed on any of the others.
+        builder = builder.relay_mode(RelayMode::custom(relays));
     }
     if relay_only {
         // No UDP sockets: no hole punching and no direct paths, peers only ever see the relay.
         builder = builder.clear_ip_transports();
+    } else {
+        // LAN discovery: two devices on the same Wi-Fi find each other even without internet.
+        // Off in relay-only mode, where announcing our local address would defeat the point.
+        builder = builder.address_lookup(
+            iroh_mdns_address_lookup::MdnsAddressLookup::builder().service_name("goget"),
+        );
     }
     Ok(builder.bind().await?)
+}
+
+/// The relay setting: empty = public relays, otherwise one or more https URLs separated by
+/// commas, spaces or new lines.
+pub fn parse_relays(s: &str) -> Result<Vec<RelayUrl>> {
+    s.split(|c: char| c == ',' || c == ';' || c.is_whitespace())
+        .filter(|u| !u.is_empty())
+        .map(|u| {
+            if !u.starts_with("https://") {
+                anyhow::bail!("адрес релея должен начинаться с https://: {u}");
+            }
+            u.parse::<RelayUrl>()
+                .with_context(|| format!("неверный адрес релея: {u}"))
+        })
+        .collect()
 }
 
 /// Test mode: localhost only, no relays, peers resolved through a shared in-memory table.
@@ -75,5 +98,21 @@ pub fn path_kind(conn: &Connection) -> String {
         Some(p) if p.is_ip() => "direct".into(),
         Some(p) if p.is_relay() => "relay".into(),
         _ => "unknown".into(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_relays;
+
+    #[test]
+    fn relay_list() {
+        assert!(parse_relays("  ").unwrap().is_empty());
+        let r =
+            parse_relays("https://a.example.org/, https://b.example.org\nhttps://c.example.org")
+                .unwrap();
+        assert_eq!(r.len(), 3);
+        assert!(parse_relays("http://plain.example.org").is_err());
+        assert!(parse_relays("https://").is_err());
     }
 }

@@ -1,3 +1,4 @@
+import { tr, trf } from "../i18n";
 import { forwardRef, useMemo, useState } from "react";
 import { Copy, Check, QrCode, Settings, Plus, ShieldCheck, Radio, Users, Search, Wifi, WifiOff, ScanLine, UserPlus, X, Clock } from "lucide-react";
 import { canScan, scanPeerId } from "../scan";
@@ -5,9 +6,9 @@ import { AppState, Identity, PeerView, shortId, peerLabel, api, errText, isMobil
 import { Avatar, IconButton, StatusDot, useToast } from "./ui";
 
 const stateLabel: Record<string, string> = {
-  connected: "встреча идёт",
-  connecting: "подключение…",
-  incoming: "зовёт на встречу",
+  connected: tr("встреча идёт"),
+  connecting: tr("подключение…"),
+  incoming: tr("зовёт на встречу"),
   disconnected: "",
 };
 
@@ -34,7 +35,7 @@ export const Sidebar = forwardRef<
     if (!identity) return;
     await navigator.clipboard.writeText(identity.id);
     setCopied(true);
-    toast("ok", "ID скопирован — отправьте его тому, кого хотите добавить");
+    toast("ok", tr("ID скопирован — отправьте его тому, кого хотите добавить"));
     setTimeout(() => setCopied(false), 1500);
   };
 
@@ -55,7 +56,7 @@ export const Sidebar = forwardRef<
     try {
       await api.friendRequest(id);
       setPeerInput("");
-      toast("info", "Заявка в избранное отправлена — ждём ответа");
+      toast("info", tr("Заявка в избранное отправлена — ждём ответа"));
     } catch (e) {
       toast("error", errText(e));
     } finally {
@@ -88,10 +89,10 @@ export const Sidebar = forwardRef<
           <div className="text-sm font-semibold">GoGet</div>
           <div className="flex items-center gap-1 text-[11px] text-mute">
             {state.online ? <Wifi size={10} className="text-ok" /> : <WifiOff size={10} className="text-warn" />}
-            {state.online ? (state.homeRelay ? `в сети · ${relayHost(state.homeRelay)}` : "в сети") : "поиск сети…"}
+            {state.online ? (state.homeRelay ? `${tr("в сети")} · ${relayHost(state.homeRelay)}` : tr("в сети")) : tr("поиск сети…")}
           </div>
         </div>
-        <IconButton label="Настройки" onClick={onSettings}>
+        <IconButton label={tr("Настройки")} onClick={onSettings}>
           <Settings size={15} />
         </IconButton>
       </div>
@@ -99,15 +100,15 @@ export const Sidebar = forwardRef<
       {/* Identity: one compact row */}
       <div className="mx-2 flex items-center gap-1 rounded-[var(--radius-ctl)] bg-raised py-1 pr-1 pl-2.5">
         <div className="min-w-0 flex-1">
-          <div className="text-[10px] font-medium tracking-wide text-mute uppercase">Мой ID</div>
+          <div className="text-[10px] font-medium tracking-wide text-mute uppercase">{tr("Мой ID")}</div>
           <div className="selectable truncate font-mono text-xs" title={identity?.id}>
             {identity ? shortId(identity.id) : "…"}
           </div>
         </div>
-        <IconButton label="Скопировать полный ID" onClick={copy} disabled={!identity}>
+        <IconButton label={tr("Скопировать полный ID")} onClick={copy} disabled={!identity}>
           {copied ? <Check size={14} className="text-ok" /> : <Copy size={14} />}
         </IconButton>
-        <IconButton label="Показать QR-код" onClick={onShowQr} disabled={!identity}>
+        <IconButton label={tr("Показать QR-код")} onClick={onShowQr} disabled={!identity}>
           <QrCode size={14} />
         </IconButton>
       </div>
@@ -125,17 +126,17 @@ export const Sidebar = forwardRef<
           autoComplete="off"
           value={peerInput}
           onChange={(e) => setPeerInput(e.target.value)}
-          placeholder={isMobile ? "ID — заявка в избранное" : "ID — заявка в избранное  (Ctrl+K)"}
+          placeholder={isMobile ? tr("ID — заявка в избранное") : tr("ID — заявка в избранное  (Ctrl+K)")}
           spellCheck={false}
-          aria-label="ID человека, которому отправить заявку в избранное"
+          aria-label={tr("ID человека, которому отправить заявку в избранное")}
           className="selectable h-8 min-w-0 flex-1 rounded-[var(--radius-ctl)] border border-line bg-bg px-2.5 font-mono text-xs outline-none transition-colors placeholder:font-sans placeholder:text-mute focus:border-accent max-sm:h-10"
         />
         {canScan && (
           <button
             type="button"
             onClick={scan}
-            aria-label="Сканировать QR-код"
-            title="Сканировать QR-код"
+            aria-label={tr("Сканировать QR-код")}
+            title={tr("Сканировать QR-код")}
             className="flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-[var(--radius-ctl)] border border-line text-ink transition active:scale-95 max-sm:h-10 max-sm:w-10"
           >
             <ScanLine size={16} />
@@ -144,8 +145,8 @@ export const Sidebar = forwardRef<
         <button
           type="submit"
           disabled={busy || !peerInput.trim()}
-          aria-label="Отправить заявку в избранное"
-          title="Отправить заявку в избранное"
+          aria-label={tr("Отправить заявку в избранное")}
+          title={tr("Отправить заявку в избранное")}
           className="flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-[var(--radius-ctl)] bg-accent text-white transition active:scale-95 disabled:opacity-40 max-sm:h-10 max-sm:w-10"
         >
           <UserPlus size={15} className={busy ? "animate-pulse" : ""} />
@@ -154,8 +155,8 @@ export const Sidebar = forwardRef<
 
       <div className="mt-1 flex-1 overflow-y-auto px-2 pb-2">
         {/* Rooms: none until the user creates the first one */}
-        <SectionHeader title={`Комнаты${roomCount ? ` · ${roomCount}` : ""}`}>
-          <IconButton label="Создать комнату" className="h-6 w-6" onClick={onCreateRoom}>
+        <SectionHeader title={`${tr("Комнаты")}${roomCount ? ` · ${roomCount}` : ""}`}>
+          <IconButton label={tr("Создать комнату")} className="h-6 w-6" onClick={onCreateRoom}>
             <Plus size={14} />
           </IconButton>
         </SectionHeader>
@@ -170,10 +171,10 @@ export const Sidebar = forwardRef<
               <div className="min-w-0 flex-1 leading-tight">
                 <div className="truncate font-medium">{r.name}</div>
                 <div className="truncate text-[11px] text-mute">
-                  владелец{invited ? ` · ${invited} ждут ответа` : ""}
+                  {tr("владелец")}{invited ? trf(" · {n} ждут ответа", { n: invited }) : ""}
                 </div>
               </div>
-              <span className="flex items-center gap-1 rounded bg-raised px-1.5 py-0.5 font-mono text-[11px] text-dim" title="В комнате / слотов">
+              <span className="flex items-center gap-1 rounded bg-raised px-1.5 py-0.5 font-mono text-[11px] text-dim" title={tr("В комнате / слотов")}>
                 <Users size={11} />
                 {joined}/{r.maxMembers}
               </span>
@@ -189,7 +190,7 @@ export const Sidebar = forwardRef<
               </div>
               <div className="min-w-0 flex-1 leading-tight">
                 <div className="truncate font-medium">{r.name}</div>
-                <div className="truncate text-[11px] text-mute">участник · {owner ? peerLabel(owner) : shortId(r.owner)}</div>
+                <div className="truncate text-[11px] text-mute">{tr("участник · ")}{owner ? peerLabel(owner) : shortId(r.owner)}</div>
               </div>
             </Row>
           );
@@ -198,7 +199,7 @@ export const Sidebar = forwardRef<
         {/* Friend requests both ways */}
         {requests.length > 0 && (
           <>
-            <SectionHeader title={`Заявки · ${requests.length}`} />
+            <SectionHeader title={`${tr("Заявки")} · ${requests.length}`} />
             {requests.map((p) => (
               <RequestRow key={p.id} p={p} />
             ))}
@@ -206,8 +207,8 @@ export const Sidebar = forwardRef<
         )}
 
         {/* Favourites */}
-        <SectionHeader title={`Избранное · ${state.peers.filter((p) => p.favorite).length}`}>
-          <span className={`font-mono text-[10px] ${full ? "text-warn" : "text-mute"}`} title="Открытых встреч / максимум">
+        <SectionHeader title={`${tr("Избранное")} · ${state.peers.filter((p) => p.favorite).length}`}>
+          <span className={`font-mono text-[10px] ${full ? "text-warn" : "text-mute"}`} title={tr("Открытых встреч / максимум")}>
             {connected}/{state.maxPeers}
           </span>
         </SectionHeader>
@@ -218,16 +219,15 @@ export const Sidebar = forwardRef<
               autoComplete="off"
               value={filter}
               onChange={(e) => setFilter(e.target.value)}
-              placeholder="Поиск"
-              aria-label="Поиск в избранном"
+              placeholder={tr("Поиск")}
+              aria-label={tr("Поиск в избранном")}
               className="h-7 w-full rounded-[var(--radius-ctl)] border border-line bg-bg pr-2 pl-6 text-xs outline-none focus:border-accent max-sm:h-9"
             />
           </div>
         )}
         {favorites.length === 0 && !f && (
           <div className="px-2 py-4 text-xs leading-relaxed text-mute">
-            Пока пусто. Отправьте свой ID другу или вставьте его ID выше — после взаимного согласия вы окажетесь друг у друга в
-            избранном.
+            {tr("Пока пусто. Отправьте свой ID другу или вставьте его ID выше — после взаимного согласия вы окажетесь друг у друга в избранном.")}
           </div>
         )}
         {favorites.map((p) => (
@@ -236,7 +236,7 @@ export const Sidebar = forwardRef<
 
         {others.length > 0 && (
           <>
-            <SectionHeader title={`Другие · ${others.length}`} />
+            <SectionHeader title={`${tr("Другие")} · ${others.length}`} />
             {others.map((p) => (
               <PeerRow key={p.id} p={p} active={selected === p.id} onSelect={onSelect} unread={unread[p.id]} />
             ))}
@@ -270,7 +270,7 @@ function Row({ active, onClick, children }: { active: boolean; onClick: () => vo
 }
 
 function PeerRow({ p, active, onSelect, unread }: { p: PeerView; active: boolean; onSelect: (id: string) => void; unread?: number }) {
-  const sub = p.lastError && p.state === "disconnected" ? "ошибка подключения" : stateLabel[p.state];
+  const sub = p.lastError && p.state === "disconnected" ? tr("ошибка подключения") : stateLabel[p.state];
   return (
     <Row active={active} onClick={() => onSelect(p.id)}>
       <div className="relative">
@@ -305,7 +305,7 @@ function RequestRow({ p }: { p: PeerView }) {
   const answer = async (yes: boolean) => {
     try {
       await api.respondFriend(p.id, yes);
-      if (yes) toast("ok", `${peerLabel(p)} теперь в избранном`);
+      if (yes) toast("ok", trf("{who} теперь в избранном", { who: peerLabel(p) }));
     } catch (e) {
       toast("error", errText(e));
     }
@@ -318,22 +318,22 @@ function RequestRow({ p }: { p: PeerView }) {
           {peerLabel(p)}
         </div>
         <div className={`truncate text-[11px] ${p.friendRequest ? "text-warn" : p.friendPending ? "text-mute" : "text-bad"}`} title={p.lastError ?? ""}>
-          {p.friendRequest ? "хочет в избранное" : p.friendPending ? "заявка отправлена" : p.lastError}
+          {p.friendRequest ? tr("хочет в избранное") : p.friendPending ? tr("заявка отправлена") : p.lastError}
         </div>
       </div>
       {p.friendRequest ? (
         <>
-          <IconButton label="Принять заявку" className="text-ok" onClick={() => answer(true)}>
+          <IconButton label={tr("Принять заявку")} className="text-ok" onClick={() => answer(true)}>
             <Check size={15} />
           </IconButton>
-          <IconButton label="Отклонить заявку" onClick={() => answer(false)}>
+          <IconButton label={tr("Отклонить заявку")} onClick={() => answer(false)}>
             <X size={15} />
           </IconButton>
         </>
       ) : p.friendPending ? (
         <Clock size={14} className="mr-1.5 shrink-0 text-mute" />
       ) : (
-        <IconButton label="Убрать" onClick={() => api.forget(p.id)}>
+        <IconButton label={tr("Убрать")} onClick={() => api.forget(p.id)}>
           <X size={14} />
         </IconButton>
       )}

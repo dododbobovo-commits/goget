@@ -1,4 +1,6 @@
+pub mod diag;
 pub mod files;
+mod keepalive;
 mod net;
 pub mod node;
 mod platform;
@@ -113,11 +115,14 @@ async fn send_to_many(
     peer_ids: Vec<String>,
     paths: Vec<String>,
     room: Option<String>,
+    build: Option<proto::BuildInfo>,
 ) -> Res<Vec<String>> {
-    n.get()
-        .await?
-        .send_to_many(peer_ids, paths, room)
-        .map_err(err)
+    let node = n.get().await?;
+    match (room, build.and_then(|b| b.clean())) {
+        (Some(room), build) => node.hand_out(peer_ids, paths, room, build),
+        (None, _) => node.send_to_many(peer_ids, paths, None),
+    }
+    .map_err(err)
 }
 
 /// Answer a received build. Returns whether the answer already reached the sender.
@@ -135,6 +140,101 @@ async fn send_feedback(
         .map_err(err)
 }
 
+/// Available update from the user's update URL, if any (desktop; signed packages only).
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct UpdateInfo {
+    version: String,
+    notes: Option<String>,
+}
+
+#[cfg(desktop)]
+async fn find_update(
+    app: &tauri::AppHandle,
+    n: &State<'_, AppNode>,
+) -> Res<Option<tauri_plugin_updater::Update>> {
+    use tauri_plugin_updater::UpdaterExt;
+    let url = n.get().await?.settings().update_url;
+    if url.is_empty() {
+        return Err("адрес обновлений не задан в настройках".into());
+    }
+    let url = url
+        .parse()
+        .map_err(|_| "неверный адрес обновлений".to_string())?;
+    app.updater_builder()
+        .endpoints(vec![url])
+        .map_err(|e| e.to_string())?
+        .build()
+        .map_err(|e| e.to_string())?
+        .check()
+        .await
+        .map_err(|e| format!("не удалось проверить обновления: {e}"))
+}
+
+#[tauri::command]
+async fn check_update(app: tauri::AppHandle, n: State<'_, AppNode>) -> Res<Option<UpdateInfo>> {
+    #[cfg(desktop)]
+    {
+        Ok(find_update(&app, &n).await?.map(|u| UpdateInfo {
+            version: u.version.clone(),
+            notes: u.body.clone(),
+        }))
+    }
+    #[cfg(mobile)]
+    {
+        let _ = (app, n);
+        Err("на телефоне обновление ставится новым APK".into())
+    }
+}
+
+/// Download, verify the signature, install and restart.
+#[tauri::command]
+async fn install_update(app: tauri::AppHandle, n: State<'_, AppNode>) -> Res<()> {
+    #[cfg(desktop)]
+    {
+        let Some(u) = find_update(&app, &n).await? else {
+            return Err("обновлений нет".into());
+        };
+        u.download_and_install(|_, _| {}, || {})
+            .await
+            .map_err(|e| format!("обновление не установлено: {e}"))?;
+        if let Ok(node) = n.get().await {
+            let _ = tokio::time::timeout(std::time::Duration::from_secs(2), node.shutdown()).await;
+        }
+        app.restart();
+    }
+    #[cfg(mobile)]
+    {
+        let _ = (app, n);
+        Err("на телефоне обновление ставится новым APK".into())
+    }
+}
+
+/// Write a diagnostics report into the downloads folder; returns its path.
+#[tauri::command]
+async fn save_diagnostics(n: State<'_, AppNode>) -> Res<String> {
+    n.get().await?.save_diagnostics().map_err(err)
+}
+
+/// Answers to a hand-out as a CSV or Markdown file in the downloads folder; returns its path.
+#[tauri::command]
+async fn export_answers(
+    n: State<'_, AppNode>,
+    transfer_ids: Vec<String>,
+    format: String,
+) -> Res<String> {
+    n.get()
+        .await?
+        .export_answers(&transfer_ids, &format)
+        .map_err(err)
+}
+
+/// App version, for the settings screen and diagnostics.
+#[tauri::command]
+fn app_version() -> &'static str {
+    node::APP_VERSION
+}
+
 #[tauri::command]
 async fn create_room(n: State<'_, AppNode>, name: String, max_members: u32) -> Res<String> {
     n.get().await?.create_room(&name, max_members).map_err(err)
@@ -146,6 +246,11 @@ async fn set_room_slots(n: State<'_, AppNode>, room: String, max_members: u32) -
         .await?
         .set_room_slots(&room, max_members)
         .map_err(err)
+}
+
+#[tauri::command]
+async fn set_room_give_latest(n: State<'_, AppNode>, room: String, on: bool) -> Res<()> {
+    n.get().await?.set_room_give_latest(&room, on).map_err(err)
 }
 
 /// Ask a peer to add each other to favourites (the "+" next to the id field).
@@ -265,6 +370,8 @@ pub fn run() {
             tracing_subscriber::EnvFilter::try_from_default_env()
                 .unwrap_or_else(|_| "goget_lib=info,iroh=warn".into()),
         )
+        .with_ansi(false)
+        .with_writer(diag::Writer)
         .init();
 
     let builder = tauri::Builder::default()
@@ -275,6 +382,9 @@ pub fn run() {
     let builder = builder.plugin(tauri_plugin_android_fs::init());
     #[cfg(mobile)]
     let builder = builder.plugin(tauri_plugin_barcode_scanner::init());
+    let builder = builder.plugin(keepalive::init());
+    #[cfg(desktop)]
+    let builder = builder.plugin(tauri_plugin_updater::Builder::new().build());
 
     builder
         .manage(AppNode::default())
@@ -302,8 +412,15 @@ pub fn run() {
             let cell = app.state::<AppNode>().0.clone();
             tauri::async_runtime::spawn(async move {
                 let r = async {
+                    let data_dir = platform::data_dir(&handle)?;
+                    diag::init(&data_dir);
+                    tracing::info!(
+                        "GoGet {} starting on {}",
+                        node::APP_VERSION,
+                        std::env::consts::OS
+                    );
                     let cfg = NodeConfig {
-                        data_dir: platform::data_dir(&handle)?,
+                        data_dir,
                         use_keyring: true,
                         local: None,
                         downloads: platform::downloads_dir(&handle),
@@ -311,6 +428,7 @@ pub fn run() {
                     platform::cleanup_cache(&handle);
                     let h2 = handle.clone();
                     let sink: node::StateSink = Box::new(move |s| {
+                        keepalive::report(&h2, s.busy_transfers());
                         let _ = h2.emit("state", s);
                     });
                     Node::start(cfg, sink).await
@@ -339,8 +457,14 @@ pub fn run() {
             send_paths,
             send_to_many,
             send_feedback,
+            check_update,
+            install_update,
+            app_version,
+            save_diagnostics,
+            export_answers,
             create_room,
             set_room_slots,
+            set_room_give_latest,
             friend_request,
             respond_friend,
             rename_room,

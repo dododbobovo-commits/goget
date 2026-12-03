@@ -1,3 +1,4 @@
+import { tr, trf } from "../i18n";
 import { useEffect, useRef, useState } from "react";
 import {
   FilePlus,
@@ -49,7 +50,7 @@ export function PeerPanel({
 
   const send = async (paths: string[]) => {
     if (!paths.length) return;
-    await run(() => api.send(peer.id, paths), `Отправлено предложение: ${peer.name || "собеседнику"} увидит его на экране`);
+    await run(() => api.send(peer.id, paths), trf("Отправлено предложение: {who} увидит его на экране", { who: peer.name || tr("собеседнику") }));
   };
 
   // Ctrl+O = send files
@@ -72,7 +73,7 @@ export function PeerPanel({
       {/* Header */}
       <header className="flex h-12 shrink-0 items-center gap-2 border-b border-line bg-panel px-3 max-sm:h-14">
         {onBack && (
-          <IconButton label="Назад" onClick={onBack}>
+          <IconButton label={tr("Назад")} onClick={onBack}>
             <ArrowLeft size={16} />
           </IconButton>
         )}
@@ -80,16 +81,16 @@ export function PeerPanel({
         <div className="min-w-0 flex-1 leading-tight">
           <div className="flex items-center gap-1">
             <span className="truncate font-semibold">{peerLabel(peer)}</span>
-            <IconButton label="Переименовать" className="h-5 w-5 max-sm:h-8 max-sm:w-8" onClick={() => setRenaming(peer.name)}>
+            <IconButton label={tr("Переименовать")} className="h-5 w-5 max-sm:h-8 max-sm:w-8" onClick={() => setRenaming(peer.name)}>
               <Pencil size={11} />
             </IconButton>
           </div>
           <button
             className="selectable flex cursor-pointer items-center gap-1 font-mono text-[11px] text-mute hover:text-dim"
-            title={`${peer.id}\nНажмите, чтобы скопировать`}
+            title={`${peer.id}\n${tr("Нажмите, чтобы скопировать")}`}
             onClick={async () => {
               await navigator.clipboard.writeText(peer.id);
-              toast("ok", "ID собеседника скопирован");
+              toast("ok", tr("ID собеседника скопирован"));
             }}
           >
             {shortId(peer.id)} <Copy size={10} />
@@ -97,21 +98,21 @@ export function PeerPanel({
         </div>
         {peer.favorite && rooms.length > 0 && (
           <Button size="sm" variant="subtle" onClick={() => setToRoom(true)}>
-            <Users size={13} /> <span className="max-sm:hidden">В комнату</span>
+            <Users size={13} /> <span className="max-sm:hidden">{tr("В комнату")}</span>
           </Button>
         )}
         {connected && <PathBadge path={peer.path} />}
         {peer.verified ? (
           <Badge tone="ok">
-            <ShieldCheck size={12} /> <span className="max-sm:hidden">проверен</span>
+            <ShieldCheck size={12} /> <span className="max-sm:hidden">{tr("проверен")}</span>
           </Badge>
         ) : (
           <Button size="sm" variant="subtle" onClick={() => setShowVerify(true)} disabled={!peer.sas.length}>
-            <ShieldQuestion size={13} className="text-warn" /> <span className="max-sm:hidden">Проверить</span>
+            <ShieldQuestion size={13} className="text-warn" /> <span className="max-sm:hidden">{tr("Проверить")}</span>
           </Button>
         )}
         {connected ? (
-          <IconButton label="Завершить встречу" onClick={() => api.disconnect(peer.id)}>
+          <IconButton label={tr("Завершить встречу")} onClick={() => api.disconnect(peer.id)}>
             <Unplug size={15} />
           </IconButton>
         ) : (
@@ -121,20 +122,20 @@ export function PeerPanel({
               size="sm"
               variant="primary"
               loading={meeting}
-              title="Личная встреча 1P21P: чат и файлы один на один. Собеседник получит заявку."
-              onClick={() => act(() => api.connect(peer.id), "Заявка на встречу отправлена")}
+              title={tr("Личная встреча 1P21P: чат и файлы один на один. Собеседник получит заявку.")}
+              onClick={() => act(() => api.connect(peer.id), tr("Заявка на встречу отправлена"))}
             >
-              <Handshake size={13} /> <span className="max-sm:hidden">Встреча 1P21P</span>
+              <Handshake size={13} /> <span className="max-sm:hidden">{tr("Встреча 1P21P")}</span>
             </Button>
           ) : (
             !peer.friendPending && (
-              <Button size="sm" variant="primary" onClick={() => act(() => api.friendRequest(peer.id), "Заявка в избранное отправлена")}>
-                <UserPlus size={13} /> <span className="max-sm:hidden">В избранное</span>
+              <Button size="sm" variant="primary" onClick={() => act(() => api.friendRequest(peer.id), tr("Заявка в избранное отправлена"))}>
+                <UserPlus size={13} /> <span className="max-sm:hidden">{tr("В избранное")}</span>
               </Button>
             )
           ))
         )}
-        <IconButton label={peer.favorite ? "Удалить из избранного" : "Удалить"} onClick={() => setConfirmForget(true)}>
+        <IconButton label={peer.favorite ? tr("Удалить из избранного") : tr("Удалить")} onClick={() => setConfirmForget(true)}>
           <Trash2 size={14} />
         </IconButton>
       </header>
@@ -145,9 +146,9 @@ export function PeerPanel({
           className="flex h-8 shrink-0 cursor-pointer items-center gap-2 border-b border-warn/25 bg-warn/8 px-3 text-left text-xs text-dim transition-colors hover:bg-warn/12 max-sm:h-10"
         >
           <ShieldQuestion size={13} className="shrink-0 text-warn" />
-          <span className="truncate">Сверьте код с собеседником:</span>
+          <span className="truncate">{tr("Сверьте код с собеседником:")}</span>
           <span className="text-sm tracking-wider">{peer.sas.join(" ")}</span>
-          <span className="ml-auto shrink-0 text-accent-text">Сверить →</span>
+          <span className="ml-auto shrink-0 text-accent-text">{tr("Сверить →")}</span>
         </button>
       )}
 
@@ -162,8 +163,8 @@ export function PeerPanel({
         value={tab}
         onChange={onTab}
         items={[
-          { id: "files", label: `Файлы${transfers.length ? ` · ${transfers.length}` : ""}` },
-          { id: "chat", label: "Чат", badge: tab === "chat" ? 0 : unreadCount(peer) || undefined },
+          { id: "files", label: `${tr("Файлы")}${transfers.length ? ` · ${transfers.length}` : ""}` },
+          { id: "chat", label: tr("Чат"), badge: tab === "chat" ? 0 : unreadCount(peer) || undefined },
         ]}
       />
 
@@ -171,25 +172,25 @@ export function PeerPanel({
         <div className="flex min-h-0 flex-1 flex-col">
           <div className="flex shrink-0 items-center gap-2 px-4 py-2.5">
             <Button variant="primary" loading={sending} onClick={() => pickFiles().then(send)} disabled={!connected}>
-              <FilePlus size={14} /> Файлы
+              <FilePlus size={14} />{tr(" Файлы")}
             </Button>
             {canPickFolder && (
               <Button variant="subtle" onClick={() => pickFolder().then(send)} disabled={!connected}>
-                <FolderPlus size={14} /> Папка
+                <FolderPlus size={14} />{tr(" Папка")}
               </Button>
             )}
             <span className="truncate text-xs text-mute max-sm:hidden">
               {connected
                 ? isMobile
                   ? ""
-                  : "или перетащите в окно · Ctrl+O"
+                  : tr("или перетащите в окно · Ctrl+O")
                 : peer.state === "connecting"
-                  ? "устанавливаем защищённое соединение…"
-                  : "собеседник не в сети"}
+                  ? tr("устанавливаем защищённое соединение…")
+                  : tr("собеседник не в сети")}
             </span>
             {hasFinished && (
               <button className="ml-auto shrink-0 cursor-pointer text-xs text-mute hover:text-ink" onClick={() => api.clearFinished()}>
-                Очистить
+                {tr("Очистить")}
               </button>
             )}
           </div>
@@ -197,12 +198,12 @@ export function PeerPanel({
             {transfers.length === 0 && (
               <div className="mx-auto max-w-xs pt-10 text-center text-xs leading-relaxed text-mute">
                 {connected
-                  ? "Передач пока нет. Выберите файлы — собеседник подтвердит скачивание."
+                  ? tr("Передач пока нет. Выберите файлы — собеседник подтвердит скачивание.")
                   : peer.favorite
-                    ? "Нажмите «Встреча 1P21P», чтобы позвать на личную встречу: чат и файлы один на один. Или пригласите в свою комнату."
+                    ? tr("Нажмите «Встреча 1P21P», чтобы позвать на личную встречу: чат и файлы один на один. Или пригласите в свою комнату.")
                     : peer.friendPending
-                      ? "Заявка в избранное отправлена. Когда её примут, можно будет позвать на встречу или пригласить в комнату."
-                      : "Этот человек не в избранном. Отправьте заявку, чтобы встречаться и приглашать его в комнаты."}
+                      ? tr("Заявка в избранное отправлена. Когда её примут, можно будет позвать на встречу или пригласить в комнату.")
+                      : tr("Этот человек не в избранном. Отправьте заявку, чтобы встречаться и приглашать его в комнаты.")}
               </div>
             )}
             {transfers
@@ -217,10 +218,9 @@ export function PeerPanel({
       )}
 
       {showVerify && (
-        <Modal title="Проверка собеседника" onClose={() => setShowVerify(false)}>
+        <Modal title={tr("Проверка собеседника")} onClose={() => setShowVerify(false)}>
           <p className="mb-3 text-[13px] leading-relaxed text-dim">
-            Канал уже зашифрован. Проверка гарантирует, что ID не подменили при пересылке. Сравните код с тем, что видит
-            собеседник, голосом или по видео.
+            {tr("Канал уже зашифрован. Проверка гарантирует, что ID не подменили при пересылке. Сравните код с тем, что видит собеседник, голосом или по видео.")}
           </p>
           <div className="mb-4 flex justify-center gap-3 rounded-[var(--radius-card)] bg-raised py-4 text-4xl">
             {peer.sas.map((s, i) => (
@@ -229,24 +229,24 @@ export function PeerPanel({
           </div>
           <div className="flex justify-end gap-2">
             <Button variant="danger" onClick={() => setShowVerify(false)}>
-              Не совпадает
+              {tr("Не совпадает")}
             </Button>
             <Button
               variant="ok"
               onClick={async () => {
-                await act(() => api.verify(peer.id), "Собеседник отмечен как проверенный");
+                await act(() => api.verify(peer.id), tr("Собеседник отмечен как проверенный"));
                 setShowVerify(false);
               }}
             >
-              <ShieldCheck size={14} /> Совпадает
+              <ShieldCheck size={14} />{tr(" Совпадает")}
             </Button>
           </div>
-          <p className="mt-3 text-xs text-mute">Если код не совпадает — отключитесь и получите ID заново по надёжному каналу.</p>
+          <p className="mt-3 text-xs text-mute">{tr("Если код не совпадает — отключитесь и получите ID заново по надёжному каналу.")}</p>
         </Modal>
       )}
 
       {renaming !== null && (
-        <Modal title="Имя собеседника" onClose={() => setRenaming(null)}>
+        <Modal title={tr("Имя собеседника")} onClose={() => setRenaming(null)}>
           <form
             onSubmit={async (e) => {
               e.preventDefault();
@@ -264,7 +264,7 @@ export function PeerPanel({
             />
             <div className="flex justify-end">
               <Button variant="primary" type="submit">
-                Сохранить
+                {tr("Сохранить")}
               </Button>
             </div>
           </form>
@@ -274,15 +274,14 @@ export function PeerPanel({
       {toRoom && <InviteToRoomModal peer={peer} rooms={rooms} onClose={() => setToRoom(false)} />}
 
       {confirmForget && (
-        <Modal title={peer.favorite ? "Удалить из избранного?" : "Удалить?"} onClose={() => setConfirmForget(false)}>
+        <Modal title={peer.favorite ? tr("Удалить из избранного?") : tr("Удалить?")} onClose={() => setConfirmForget(false)}>
           <p className="mb-4 text-[13px] text-dim">
-            Встреча завершится, человек исчезнет из вашего списка, отметка «проверен» сбросится. Чтобы снова встречаться, понадобится
-            новая заявка. Скачанные файлы останутся.
+            {tr("Встреча завершится, человек исчезнет из вашего списка, отметка «проверен» сбросится. Чтобы снова встречаться, понадобится новая заявка. Скачанные файлы останутся.")}
           </p>
           <div className="flex justify-end gap-2">
-            <Button onClick={() => setConfirmForget(false)}>Отмена</Button>
+            <Button onClick={() => setConfirmForget(false)}>{tr("Отмена")}</Button>
             <Button variant="danger" onClick={() => api.forget(peer.id)}>
-              <Trash2 size={13} /> Удалить
+              <Trash2 size={13} />{tr(" Удалить")}
             </Button>
           </div>
         </Modal>
@@ -295,7 +294,7 @@ export function PeerPanel({
 function InviteToRoomModal({ peer, rooms, onClose }: { peer: PeerView; rooms: OwnedRoom[]; onClose: () => void }) {
   const [busy, run] = useAction();
   return (
-    <Modal title={`Пригласить ${peerLabel(peer)}`} onClose={onClose} width="max-w-sm">
+    <Modal title={trf("Пригласить {who}", { who: peerLabel(peer) })} onClose={onClose} width="max-w-sm">
       <div className="space-y-1">
         {rooms.map((r) => {
           const status = r.members.find((m) => m.id === peer.id)?.status;
@@ -308,7 +307,7 @@ function InviteToRoomModal({ peer, rooms, onClose }: { peer: PeerView; rooms: Ow
               <div className="min-w-0 flex-1 leading-tight">
                 <div className="truncate font-medium">{r.name}</div>
                 <div className="text-[11px] text-mute">
-                  {status === "joined" ? "уже в комнате" : status === "invited" ? "уже приглашён" : `свободно слотов: ${Math.max(0, free)}`}
+                  {status === "joined" ? tr("уже в комнате") : status === "invited" ? tr("уже приглашён") : trf("свободно слотов: {n}", { n: Math.max(0, free) })}
                 </div>
               </div>
               <Button
@@ -317,11 +316,11 @@ function InviteToRoomModal({ peer, rooms, onClose }: { peer: PeerView; rooms: Ow
                 loading={busy}
                 disabled={inside || free <= 0}
                 onClick={async () => {
-                  const ok = await run(() => api.inviteToRoom(r.id, [peer.id]), "Приглашение отправлено");
+                  const ok = await run(() => api.inviteToRoom(r.id, [peer.id]), tr("Приглашение отправлено"));
                   if (ok !== undefined) onClose();
                 }}
               >
-                Пригласить
+                {tr("Пригласить")}
               </Button>
             </div>
           );
@@ -344,16 +343,16 @@ export function unreadCount(peer: PeerView) {
 function PathBadge({ path }: { path: string }) {
   if (path === "direct")
     return (
-      <span title="Прямое P2P-соединение" className="max-sm:hidden">
+      <span title={tr("Прямое P2P-соединение")} aria-label={tr("напрямую")}>
         <Badge>
-          <Zap size={11} className="text-ok" /> напрямую
+          <Zap size={11} className="text-ok" /> <span className="max-sm:hidden">{tr("напрямую")}</span>
         </Badge>
       </span>
     );
   return (
-    <span title="Через релей: он видит только зашифрованный трафик" className="max-sm:hidden">
+    <span title={tr("Через релей: он видит только зашифрованный трафик")} aria-label={path === "relay" ? tr("через релей") : tr("соединение…")}>
       <Badge>
-        <Radio size={11} className="text-warn" /> {path === "relay" ? "через релей" : "соединение…"}
+        <Radio size={11} className="text-warn" /> <span className="max-sm:hidden">{path === "relay" ? tr("через релей") : tr("соединение…")}</span>
       </Badge>
     </span>
   );
@@ -376,7 +375,7 @@ function Chat({ peer }: { peer: PeerView }) {
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <div className="flex-1 space-y-1 overflow-y-auto px-4 py-3">
-        {peer.messages.length === 0 && <div className="pt-10 text-center text-xs text-mute">Сообщения не сохраняются после закрытия программы</div>}
+        {peer.messages.length === 0 && <div className="pt-10 text-center text-xs text-mute">{tr("Сообщения не сохраняются после закрытия программы")}</div>}
         {peer.messages.map((m, i) => (
           <div key={i} className={`flex animate-in ${m.fromMe ? "justify-end" : "justify-start"}`}>
             <div
@@ -404,8 +403,8 @@ function Chat({ peer }: { peer: PeerView }) {
           onChange={(e) => setText(e.target.value)}
           maxLength={4000}
           disabled={!connected}
-          placeholder={connected ? "Сообщение…" : "Нет соединения"}
-          aria-label="Сообщение"
+          placeholder={connected ? tr("Сообщение…") : tr("Нет соединения")}
+          aria-label={tr("Сообщение")}
           className="selectable h-8 min-w-0 flex-1 rounded-[var(--radius-ctl)] border border-line bg-bg px-3 text-[13px] outline-none focus:border-accent disabled:opacity-50 max-sm:h-10"
         />
         <Button variant="primary" type="submit" disabled={!connected || !text.trim()} className="w-8 px-0 max-sm:w-10">

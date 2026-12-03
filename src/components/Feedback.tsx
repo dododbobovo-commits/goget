@@ -1,3 +1,4 @@
+import { tr, trf } from "../i18n";
 import { useState } from "react";
 import { CheckCircle2, XCircle, MessageSquare, Paperclip, X, Clock } from "lucide-react";
 import { Feedback, TransferView, Verdict, api, errText, isMobile } from "../api";
@@ -5,9 +6,9 @@ import { pickFiles } from "../pick";
 import { Badge, Button, IconButton, Modal, useToast } from "./ui";
 
 export const verdictInfo: Record<Verdict, { label: string; tone: "ok" | "bad" | "accent"; Icon: typeof CheckCircle2 }> = {
-  pass: { label: "Работает", tone: "ok", Icon: CheckCircle2 },
-  fail: { label: "Есть проблемы", tone: "bad", Icon: XCircle },
-  note: { label: "Заметка", tone: "accent", Icon: MessageSquare },
+  pass: { label: tr("Работает"), tone: "ok", Icon: CheckCircle2 },
+  fail: { label: tr("Есть проблемы"), tone: "bad", Icon: XCircle },
+  note: { label: tr("Заметка"), tone: "accent", Icon: MessageSquare },
 };
 
 export function VerdictBadge({ verdict }: { verdict: Verdict }) {
@@ -27,10 +28,10 @@ export function FeedbackLine({ fb, mine }: { fb: Feedback; mine: boolean }) {
     <div className="mt-2 rounded-md border border-line bg-bg/60 px-2.5 py-1.5 text-xs">
       <div className="flex flex-wrap items-center gap-1.5 text-mute">
         <VerdictBadge verdict={fb.verdict} />
-        <span>{mine ? "ваш ответ" : "ответ"} · {new Date(fb.ts).toLocaleString("ru-RU", { dateStyle: "short", timeStyle: "short" })}</span>
+        <span>{mine ? tr("ваш ответ") : tr("ответ")} · {new Date(fb.ts).toLocaleString("ru-RU", { dateStyle: "short", timeStyle: "short" })}</span>
         {mine && !fb.delivered && (
-          <span className="inline-flex items-center gap-1 text-warn" title="Отправитель сейчас не в сети. Ответ уйдёт автоматически при следующем подключении">
-            <Clock size={11} /> ждёт отправки
+          <span className="inline-flex items-center gap-1 text-warn" title={tr("Отправитель сейчас не в сети. Ответ уйдёт автоматически при следующем подключении")}>
+            <Clock size={11} />{tr(" ждёт отправки")}
           </span>
         )}
       </div>
@@ -39,11 +40,35 @@ export function FeedbackLine({ fb, mine }: { fb: Feedback; mine: boolean }) {
       )}
       {long && (
         <button className="mt-0.5 cursor-pointer text-accent-text hover:underline" onClick={() => setOpen(!open)}>
-          {open ? "свернуть" : "показать полностью"}
+          {open ? tr("свернуть") : tr("показать полностью")}
         </button>
       )}
     </div>
   );
+}
+
+/** Short device description for bug reports: OS and browser engine, nothing identifying. */
+export function deviceLine(): string {
+  const ua = navigator.userAgent;
+  const os =
+    ua.match(/Android [\d.]+/)?.[0] ??
+    (/Windows NT 10/.test(ua) ? "Windows 10/11" : null) ??
+    ua.match(/Mac OS X [\d_]+/)?.[0]?.replace(/_/g, ".") ??
+    (/Linux/.test(ua) ? "Linux" : tr("неизвестная ОС"));
+  const model = ua.match(/Android [\d.]+; ([^;)]+)/)?.[1];
+  return [os, model, `${screen.width}×${screen.height}`].filter(Boolean).join(", ");
+}
+
+export function reportTemplate(): string {
+  return `Шаги:
+1. 
+
+Ожидалось:
+
+Получилось:
+
+Устройство: ${deviceLine()}
+`;
 }
 
 export function FeedbackModal({ t, onClose }: { t: TransferView; onClose: () => void }) {
@@ -53,6 +78,11 @@ export function FeedbackModal({ t, onClose }: { t: TransferView; onClose: () => 
   const [files, setFiles] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const empty = verdict === "note" && !text.trim() && files.length === 0;
+  const pick = (v: Verdict) => {
+    setVerdict(v);
+    // A problem report is only useful with steps, expectation and result: offer the skeleton.
+    if (v === "fail" && !text.trim()) setText(reportTemplate());
+  };
 
   const submit = async () => {
     setBusy(true);
@@ -62,9 +92,9 @@ export function FeedbackModal({ t, onClose }: { t: TransferView; onClose: () => 
         "ok",
         delivered
           ? files.length
-            ? "Ответ отправлен, вложения ждут подтверждения получателя"
-            : "Ответ отправлен"
-          : "Ответ сохранён и уйдёт, когда отправитель будет в сети",
+            ? tr("Ответ отправлен, вложения ждут подтверждения получателя")
+            : tr("Ответ отправлен")
+          : tr("Ответ сохранён и уйдёт, когда отправитель будет в сети"),
       );
       onClose();
     } catch (e) {
@@ -75,9 +105,9 @@ export function FeedbackModal({ t, onClose }: { t: TransferView; onClose: () => 
   };
 
   return (
-    <Modal title={`Ответ на «${t.name}»`} onClose={onClose}>
+    <Modal title={trf("Ответ на «{name}»", { name: t.name })} onClose={onClose}>
       <div className="space-y-3">
-        <div role="radiogroup" aria-label="Результат" className="grid grid-cols-3 gap-1.5">
+        <div role="radiogroup" aria-label={tr("Результат")} className="grid grid-cols-3 gap-1.5">
           {(Object.keys(verdictInfo) as Verdict[]).map((v) => {
             const { label, Icon } = verdictInfo[v];
             const on = verdict === v;
@@ -92,9 +122,9 @@ export function FeedbackModal({ t, onClose }: { t: TransferView; onClose: () => 
                 // up and the sheet does not jump under the finger.
                 onMouseDown={(e) => {
                   e.preventDefault();
-                  setVerdict(v);
+                  pick(v);
                 }}
-                onClick={() => setVerdict(v)}
+                onClick={() => pick(v)}
                 className={`flex h-14 cursor-pointer flex-col items-center justify-center gap-1 rounded-[var(--radius-ctl)] border text-xs font-medium transition ${
                   on ? tone : "border-line text-dim hover:bg-hover"
                 }`}
@@ -111,15 +141,20 @@ export function FeedbackModal({ t, onClose }: { t: TransferView; onClose: () => 
           maxLength={8000}
           onChange={(e) => setText(e.target.value)}
           rows={5}
-          placeholder={verdict === "fail" ? "Что не так: шаги, ожидание, результат, устройство…" : "Комментарий (необязательно)"}
+          placeholder={verdict === "fail" ? tr("Что не так: шаги, ожидание, результат, устройство…") : tr("Комментарий (необязательно)")}
           className="selectable w-full resize-y rounded-[var(--radius-ctl)] border border-line bg-bg px-2.5 py-2 text-[13px] outline-none focus:border-accent"
         />
         <div>
           <div className="flex items-center gap-2">
             <Button size="sm" variant="subtle" onClick={() => pickFiles().then((f) => setFiles([...new Set([...files, ...f])]))}>
-              <Paperclip size={13} /> Приложить логи, скриншоты
+              <Paperclip size={13} />{tr(" Приложить логи, скриншоты")}
             </Button>
-            <span className="text-[11px] text-mute">{text.length}/8000</span>
+            {!text.includes("Ожидалось:") && (
+              <button type="button" className="cursor-pointer text-[11px] text-accent-text hover:underline" onClick={() => setText((text.trim() ? text.trimEnd() + "\n\n" : "") + reportTemplate())}>
+                {tr("шаблон отчёта")}
+              </button>
+            )}
+            <span className="ml-auto text-[11px] text-mute">{text.length}/8000</span>
           </div>
           {files.length > 0 && (
             <ul className="mt-1.5 space-y-0.5">
@@ -128,7 +163,7 @@ export function FeedbackModal({ t, onClose }: { t: TransferView; onClose: () => 
                   <span className="min-w-0 flex-1 truncate" title={f}>
                     {f.split(/[\\/]/).pop()}
                   </span>
-                  <IconButton label="Убрать" onClick={() => setFiles(files.filter((x) => x !== f))}>
+                  <IconButton label={tr("Убрать")} onClick={() => setFiles(files.filter((x) => x !== f))}>
                     <X size={12} />
                   </IconButton>
                 </li>
@@ -136,13 +171,13 @@ export function FeedbackModal({ t, onClose }: { t: TransferView; onClose: () => 
             </ul>
           )}
           {files.length > 0 && (
-            <div className="mt-1 text-[11px] text-mute">Вложения уйдут отдельной передачей — отправитель должен быть в сети.</div>
+            <div className="mt-1 text-[11px] text-mute">{tr("Вложения уйдут отдельной передачей — отправитель должен быть в сети.")}</div>
           )}
         </div>
         <div className="flex justify-end gap-2 pt-1">
-          <Button onClick={onClose}>Отмена</Button>
+          <Button onClick={onClose}>{tr("Отмена")}</Button>
           <Button variant="primary" loading={busy} disabled={empty} onMouseDown={(e) => e.preventDefault()} onClick={submit}>
-            {t.feedback ? "Обновить ответ" : "Отправить ответ"}
+            {t.feedback ? tr("Обновить ответ") : tr("Отправить ответ")}
           </Button>
         </div>
       </div>

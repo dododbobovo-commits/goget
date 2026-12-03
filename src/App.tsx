@@ -1,12 +1,14 @@
+import { tr, trf, lang, setLang, type Lang } from "./i18n";
+import { getTheme, setTheme, type Theme } from "./theme";
 import { useEffect, useRef, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { isPermissionGranted, requestPermission, sendNotification } from "@tauri-apps/plugin-notification";
 import { Lock, UserPlus, FolderOpen, Copy, UploadCloud, Radio, Handshake } from "lucide-react";
-import { AppState, Identity, Settings, PeerView, RoomInvite, api, shortId, formatBytes, peerLabel, isMobile, errText } from "./api";
+import { AppState, Identity, Settings, UpdateInfo, PeerView, RoomInvite, api, shortId, formatBytes, peerLabel, isMobile, errText } from "./api";
 import { Sidebar } from "./components/Sidebar";
 import { PeerPanel, unreadCount } from "./components/PeerPanel";
-import { RoomPanel, JoinedRoomPanel, CreateRoomModal } from "./components/RoomPanel";
+import { RoomPanel, JoinedRoomPanel, CreateRoomModal, revealSaved } from "./components/RoomPanel";
 import { Button, Modal, useAction, useMediaQuery, useToast } from "./components/ui";
 
 const EMPTY: AppState = {
@@ -122,7 +124,7 @@ export default function App() {
         if (ownRoom) setStaged(p.paths);
         else if (peer)
           api.send(peer.id, p.paths).then(
-            () => toast("ok", `Предложение отправлено: ${peerLabel(peer)}`),
+            () => toast("ok", trf("Предложение отправлено: {who}", { who: peerLabel(peer) })),
             (err) => toast("error", errText(err)),
           );
       }
@@ -145,7 +147,7 @@ export default function App() {
     return (
       <div className="flex h-full items-center justify-center p-10 text-center">
         <div>
-          <div className="mb-2 text-base font-semibold text-bad">Не удалось запустить сетевой модуль</div>
+          <div className="mb-2 text-base font-semibold text-bad">{tr("Не удалось запустить сетевой модуль")}</div>
           <div className="selectable font-mono text-xs text-dim">{fatal}</div>
         </div>
       </div>
@@ -200,7 +202,7 @@ export default function App() {
         <div className="pointer-events-none fixed inset-2 z-40 flex items-center justify-center rounded-xl border-2 border-dashed border-accent bg-accent/10 animate-in">
           <div className="flex items-center gap-2 rounded-lg bg-panel px-4 py-2 text-sm font-medium shadow-xl">
             <UploadCloud size={18} className="text-accent-text" />
-            {ownRoom ? `Отпустите, чтобы выдать в «${ownRoom.name}»` : `Отпустите, чтобы отправить: ${peer ? peerLabel(peer) : ""}`}
+            {ownRoom ? trf("Отпустите, чтобы выдать в «{room}»", { room: ownRoom.name }) : trf("Отпустите, чтобы отправить: {who}", { who: peer ? peerLabel(peer) : "" })}
           </div>
         </div>
       )}
@@ -235,7 +237,7 @@ export default function App() {
 function InviteModal({ invite, from, onJoined }: { invite: RoomInvite; from?: PeerView; onJoined: () => void }) {
   const [busy, run] = useAction();
   return (
-    <Modal title="Приглашение в комнату" width="max-w-sm">
+    <Modal title={tr("Приглашение в комнату")} width="max-w-sm">
       <div className="mb-3 flex items-center gap-3">
         <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-accent/15 text-accent-text">
           <Radio size={20} />
@@ -243,26 +245,26 @@ function InviteModal({ invite, from, onJoined }: { invite: RoomInvite; from?: Pe
         <div className="min-w-0">
           <div className="truncate font-semibold">«{invite.name}»</div>
           <div className="truncate text-[12px] text-dim">
-            приглашает {from ? peerLabel(from) : shortId(invite.from)} · участников: {invite.members}
+            {tr("приглашает ")}{from ? peerLabel(from) : shortId(invite.from)}{tr(" · участников: ")}{invite.members}
           </div>
         </div>
       </div>
       <p className="mb-4 text-[13px] text-dim">
-        В комнате владелец выдаёт сборки, а участники перераздают их друг другу, чтобы всем скачалось быстрее.
+        {tr("В комнате владелец выдаёт сборки, а участники перераздают их друг другу, чтобы всем скачалось быстрее.")}
       </p>
       <div className="flex justify-end gap-2">
         <Button variant="danger" onClick={() => run(() => api.respondInvite(invite.roomId, false))}>
-          Отклонить
+          {tr("Отклонить")}
         </Button>
         <Button
           variant="primary"
           loading={busy}
           onClick={async () => {
-            const ok = await run(() => api.respondInvite(invite.roomId, true), `Вы в комнате «${invite.name}»`);
+            const ok = await run(() => api.respondInvite(invite.roomId, true), trf("Вы в комнате «{room}»", { room: invite.name }));
             if (ok !== undefined) onJoined();
           }}
         >
-          Вступить
+          {tr("Вступить")}
         </Button>
       </div>
     </Modal>
@@ -273,7 +275,7 @@ function IncomingModal({ peer, onAccepted }: { peer: PeerView; onAccepted: () =>
   const [busy, run] = useAction();
   const inv = peer.invite;
   const meet = peer.knock === "meet";
-  const title = inv ? "Приглашение в комнату" : meet ? "Заявка на встречу 1P21P" : "Запрос на подключение";
+  const title = inv ? tr("Приглашение в комнату") : meet ? tr("Заявка на встречу 1P21P") : tr("Запрос на подключение");
   return (
     <Modal title={title} width="max-w-sm">
       <div className="mb-3 flex items-center gap-3">
@@ -281,7 +283,7 @@ function IncomingModal({ peer, onAccepted }: { peer: PeerView; onAccepted: () =>
           {meet ? <Handshake size={20} /> : <UserPlus size={20} />}
         </div>
         <div className="min-w-0">
-          <div className="font-semibold">{peer.name || "Неизвестный узел"}</div>
+          <div className="font-semibold">{peer.name || tr("Неизвестный узел")}</div>
           <div className="selectable truncate font-mono text-[11px] text-mute" title={peer.id}>
             {peer.id}
           </div>
@@ -291,20 +293,20 @@ function IncomingModal({ peer, onAccepted }: { peer: PeerView; onAccepted: () =>
         <div className="mb-3 flex items-center gap-2 rounded-[var(--radius-ctl)] bg-raised px-3 py-2 text-[13px]">
           <Radio size={15} className="shrink-0 text-accent-text" />
           <span className="min-w-0 truncate">
-            приглашает вас в комнату <b>«{inv.name}»</b>
+            {tr("приглашает вас в комнату")}<b>«{inv.name}»</b>
           </span>
         </div>
       )}
       <p className="mb-4 text-[13px] text-dim">
         {meet
-          ? "Человек из вашего избранного зовёт на личную встречу: чат и файлы один на один."
+          ? tr("Человек из вашего избранного зовёт на личную встречу: чат и файлы один на один.")
           : inv
-            ? "В комнате владелец выдаёт сборки, а участники перераздают их друг другу. Ваше имя видят владелец и участники, с которыми вы обмениваетесь кусками."
-            : "Принимайте, только если ждёте этого человека. Сверьте ID с тем, что он вам прислал."}
+            ? tr("В комнате владелец выдаёт сборки, а участники перераздают их друг другу. Ваше имя видят владелец и участники, с которыми вы обмениваетесь кусками.")
+            : tr("Принимайте, только если ждёте этого человека. Сверьте ID с тем, что он вам прислал.")}
       </p>
       <div className="flex justify-end gap-2">
         <Button variant="danger" onClick={() => api.respondConnection(peer.id, false)}>
-          Отклонить
+          {tr("Отклонить")}
         </Button>
         <Button
           variant="primary"
@@ -314,7 +316,7 @@ function IncomingModal({ peer, onAccepted }: { peer: PeerView; onAccepted: () =>
             onAccepted();
           }}
         >
-          {inv ? "Вступить" : meet ? "Начать встречу" : "Принять"}
+          {inv ? tr("Вступить") : meet ? tr("Начать встречу") : tr("Принять")}
         </Button>
       </div>
     </Modal>
@@ -328,17 +330,16 @@ function Welcome({ onCreateRoom }: { onCreateRoom: () => void }) {
         <div className="mb-4 flex h-11 w-11 items-center justify-center rounded-xl bg-accent/15 text-accent-text">
           <Lock size={22} />
         </div>
-        <h1 className="mb-1.5 text-lg font-semibold">Защищённая передача сборок</h1>
+        <h1 className="mb-1.5 text-lg font-semibold">{tr("Защищённая передача сборок")}</h1>
         <p className="mb-5 text-[13px] leading-relaxed text-dim">
-          Файлы идут напрямую между устройствами, шифруются (QUIC + TLS 1.3), подписываются ключом отправителя и сверяются по
-          BLAKE3.
+          {tr("Файлы идут напрямую между устройствами, шифруются (QUIC + TLS 1.3), подписываются ключом отправителя и сверяются по BLAKE3.")}
         </p>
         <ol className="mb-5 space-y-2 text-[13px]">
           {[
-            "Отправьте свой ID другу или вставьте его ID в поле слева — ему придёт заявка в избранное.",
-            "Когда заявку примут, вы окажетесь в избранном друг у друга.",
-            "Из избранного позовите на встречу 1P21P (чат и файлы один на один) или пригласите в свою комнату.",
-            "На встрече сверьте 4 эмодзи голосом и перетащите сборку в окно.",
+            tr("Отправьте свой ID другу или вставьте его ID в поле слева — ему придёт заявка в избранное."),
+            tr("Когда заявку примут, вы окажетесь в избранном друг у друга."),
+            tr("Из избранного позовите на встречу 1P21P (чат и файлы один на один) или пригласите в свою комнату."),
+            tr("На встрече сверьте 4 эмодзи голосом и перетащите сборку в окно."),
           ].map((s, i) => (
             <li key={i} className="flex gap-2.5">
               <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-raised text-[11px] font-semibold text-accent-text">
@@ -348,8 +349,21 @@ function Welcome({ onCreateRoom }: { onCreateRoom: () => void }) {
             </li>
           ))}
         </ol>
+        <div className="mb-5 rounded-[var(--radius-card)] border border-line bg-panel p-3 text-[13px]">
+          <div className="mb-1.5 font-medium">{tr("Вас пригласили тестировать?")}</div>
+          <ul className="space-y-1 text-dim">
+            <li>{tr("1. Отправьте свой ID тому, кто раздаёт сборки (кнопка «Мой ID» или QR).")}</li>
+            <li>{tr("2. Примите заявку в избранное и приглашение в комнату.")}</li>
+            <li>{tr("3. Сборки придут сами — нажмите «Скачать».")}</li>
+            <li>{tr("4. Проверьте и нажмите «Ответить»: работает, есть проблемы или заметка, можно с логами.")}</li>
+          </ul>
+        </div>
+        <p className="mb-3 text-[13px] text-dim">
+          <span className="font-medium text-ink">{tr("Раздаёте сборки?")}</span>{" "}
+          {tr("Создайте комнату, пригласите людей из избранного и выдавайте сборки — каждому свою или одну всем. Ответы соберутся в карточке раздачи.")}
+        </p>
         <Button variant="subtle" onClick={onCreateRoom}>
-          <Radio size={14} /> Создать комнату
+          <Radio size={14} />{tr(" Создать комнату")}
         </Button>
       </div>
     </div>
@@ -363,18 +377,18 @@ function QrModal({ identity, onClose }: { identity: Identity; onClose: () => voi
     api.idQrSvg().then((svg) => setSrc(`data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`));
   }, [identity.id]);
   return (
-    <Modal title="Мой ID" onClose={onClose} width="max-w-xs">
+    <Modal title={tr("Мой ID")} onClose={onClose} width="max-w-xs">
       <div className="flex flex-col items-center gap-3">
-        {src && <img src={src} alt="QR-код с вашим ID" className="rounded-lg bg-white p-2" width={240} height={240} />}
+        {src && <img src={src} alt={tr("QR-код с вашим ID")} className="rounded-lg bg-white p-2" width={240} height={240} />}
         <div className="selectable text-center font-mono text-[11px] break-all text-dim">{identity.id}</div>
         <Button
           size="sm"
           onClick={async () => {
             await navigator.clipboard.writeText(identity.id);
-            toast("ok", "ID скопирован");
+            toast("ok", tr("ID скопирован"));
           }}
         >
-          <Copy size={13} /> Копировать
+          <Copy size={13} />{tr(" Копировать")}
         </Button>
       </div>
     </Modal>
@@ -383,19 +397,20 @@ function QrModal({ identity, onClose }: { identity: Identity; onClose: () => voi
 
 function SettingsModal({ onClose, welcome }: { onClose: () => void; welcome: boolean }) {
   const [s, setS] = useState<Settings | null>(null);
+  const [theme, setThemeState] = useState<Theme>(getTheme());
   const [busy, run] = useAction();
   useEffect(() => {
     api.settings().then(setS);
   }, []);
   if (!s) return null;
   const save = async () => {
-    const ok = await run(() => api.saveSettings(s), "Сохранено");
+    const ok = await run(() => api.saveSettings(s), tr("Сохранено"));
     if (ok !== undefined) onClose();
   };
   const input =
     "selectable h-8 w-full rounded-[var(--radius-ctl)] border border-line bg-bg px-2.5 outline-none focus:border-accent max-sm:h-10";
   return (
-    <Modal title={welcome ? "Добро пожаловать в GoGet" : "Настройки"} onClose={onClose}>
+    <Modal title={welcome ? tr("Добро пожаловать в GoGet") : tr("Настройки")} onClose={onClose}>
       <form
         className="space-y-3"
         onSubmit={(e) => {
@@ -405,20 +420,19 @@ function SettingsModal({ onClose, welcome }: { onClose: () => void; welcome: boo
       >
         {welcome && (
           <p className="text-[13px] leading-relaxed text-dim">
-            Как вас представить собеседникам? Имя видят только те, с кем вы соединяетесь. Ключ уже создан и сохранён в
-            защищённом хранилище.
+            {tr("Как вас представить собеседникам? Имя видят только те, с кем вы соединяетесь. Ключ уже создан и сохранён в защищённом хранилище.")}
           </p>
         )}
         {(
-          <Field label="Моё имя" hint="Видно собеседнику при подключении">
+          <Field label={tr("Моё имя")} hint={tr("Видно собеседнику при подключении")}>
             <input autoFocus autoComplete="off" value={s.name} maxLength={64} onChange={(e) => setS({ ...s, name: e.target.value })} className={input} />
           </Field>
         )}
         {(
           <>
             <Field
-              label="Папка для входящих"
-              hint={isMobile ? "Файлы никогда не открываются сами — только по кнопке «Открыть»" : "Файлы получают пометку «из интернета» и никогда не открываются сами"}
+              label={tr("Папка для входящих")}
+              hint={isMobile ? tr("Файлы никогда не открываются сами — только по кнопке «Открыть»") : tr("Файлы получают пометку «из интернета» и никогда не открываются сами")}
             >
               <div className="flex gap-1.5">
                 <input readOnly value={s.downloadDir} className={`${input} min-w-0 flex-1 text-xs`} />
@@ -435,11 +449,14 @@ function SettingsModal({ onClose, welcome }: { onClose: () => void; welcome: boo
                 )}
               </div>
             </Field>
-            <Field label="Свой релей" hint="Пусто — бесплатные публичные релеи iroh. Нужен перезапуск. См. docs/RELAY.md">
+            <Field
+              label={tr("Свои релеи")}
+              hint={tr("Пусто — бесплатные публичные релеи iroh. Можно несколько через запятую: если один недоступен, работает другой. Нужен перезапуск. См. docs/RELAY.md")}
+            >
               <input
                 autoComplete="off"
                 value={s.relayUrl}
-                placeholder="https://relay.example.com"
+                placeholder="https://relay.example.com, https://relay2.example.com"
                 spellCheck={false}
                 onChange={(e) => setS({ ...s, relayUrl: e.target.value })}
                 className={`${input} font-mono text-xs`}
@@ -453,25 +470,148 @@ function SettingsModal({ onClose, welcome }: { onClose: () => void; welcome: boo
                 className="mt-0.5 h-4 w-4 shrink-0 cursor-pointer accent-[var(--color-accent)]"
               />
               <span className="text-xs leading-snug">
-                <span className="font-medium text-ink">Только через релей — скрыть мой IP</span>
+                <span className="font-medium text-ink">{tr("Только через релей — скрыть мой IP")}</span>
                 <span className="block text-mute">
-                  Собеседники видят адрес релея, а не ваш. Данные по-прежнему шифруются из конца в конец, но скорость
-                  ниже. Нужен перезапуск.
+                  {tr("Собеседники видят адрес релея, а не ваш. Данные по-прежнему шифруются из конца в конец, но скорость ниже, а поиск в локальной сети выключается. Нужен перезапуск.")}
                 </span>
               </span>
             </label>
+            <div className="grid grid-cols-2 gap-2">
+              <Field label={tr("Язык")}>
+                <select
+                  value={lang}
+                  onChange={(e) => setLang(e.target.value as Lang)}
+                  className={`${input} cursor-pointer`}
+                  aria-label={tr("Язык")}
+                >
+                  <option value="ru">Русский</option>
+                  <option value="en">English</option>
+                </select>
+              </Field>
+              <Field label={tr("Тема")}>
+                <select
+                  value={theme}
+                  onChange={(e) => {
+                    const t = e.target.value as Theme;
+                    setThemeState(t);
+                    setTheme(t);
+                  }}
+                  className={`${input} cursor-pointer`}
+                  aria-label={tr("Тема")}
+                >
+                  <option value="system">{tr("Как в системе")}</option>
+                  <option value="light">{tr("Светлая")}</option>
+                  <option value="dark">{tr("Тёмная")}</option>
+                </select>
+              </Field>
+            </div>
+            {!welcome && <PrivacyNote />}
+            {!welcome && !isMobile && (
+              <Field label={tr("Адрес обновлений")} hint={tr("Файл latest.json от того, кто распространяет GoGet. Пусто — приложение никуда не обращается за обновлениями.")}>
+                <input
+                  autoComplete="off"
+                  value={s.updateUrl}
+                  placeholder="https://example.com/goget/latest.json"
+                  spellCheck={false}
+                  onChange={(e) => setS({ ...s, updateUrl: e.target.value })}
+                  className={`${input} font-mono text-xs`}
+                />
+              </Field>
+            )}
+            {!welcome && <AboutBox updateUrl={s.updateUrl} />}
           </>
         )}
         <div className="flex justify-end gap-2 pt-1">
           <Button type="button" onClick={onClose}>
-            Отмена
+            {tr("Отмена")}
           </Button>
           <Button variant="primary" type="submit" loading={busy}>
-            Сохранить
+            {tr("Сохранить")}
           </Button>
         </div>
       </form>
     </Modal>
+  );
+}
+
+/** What GoGet does and does not hide — no promises beyond what the protocol gives. */
+function PrivacyNote() {
+  const [open, setOpen] = useState(false);
+  return (
+    <div className="rounded-[var(--radius-ctl)] border border-line p-2.5 text-xs leading-snug">
+      <button type="button" className="flex w-full cursor-pointer items-center justify-between font-medium text-ink" onClick={() => setOpen(!open)}>
+        {tr("Что видят другие")}<span className="text-mute">{open ? tr("скрыть") : tr("подробнее")}</span>
+      </button>
+      {open && (
+        <ul className="mt-1.5 list-disc space-y-1 pl-4 text-mute">
+          <li>{tr("Содержимое файлов, чат и ответы шифруются из конца в конец (QUIC + TLS 1.3). Релей их прочитать не может.")}</li>
+          <li>{tr("Ни регистрации, ни аккаунтов: вы — это ключ на этом устройстве. Имя видят только те, с кем вы соединились.")}</li>
+          <li>
+            {tr("Собеседник при прямом соединении видит ваш IP-адрес. Включите «Только через релей», чтобы он видел только релей.")}
+          </li>
+          <li>
+            {tr("Релей видит ваш IP и ID ключа (но не данные). Публичный DNS iroh хранит, через какой релей вас искать. Свой релей убирает третью сторону.")}
+          </li>
+          <li>{tr("В локальной сети GoGet объявляет свой ID через mDNS, чтобы соседи находили вас без интернета.")}</li>
+          <li>{tr("GoGet — это не Tor: от провайдера и спецслужб он не прячет сам факт соединения.")}</li>
+        </ul>
+      )}
+    </div>
+  );
+}
+
+function AboutBox({ updateUrl }: { updateUrl: string }) {
+  const [version, setVersion] = useState("");
+  const [update, setUpdate] = useState<UpdateInfo | null | undefined>(undefined);
+  const [busy, run] = useAction();
+  useEffect(() => {
+    api.appVersion().then(setVersion).catch(() => {});
+  }, []);
+  return (
+    <div className="flex flex-wrap items-center gap-2 text-xs text-mute">
+      <span>GoGet {version}</span>
+      <Button
+        type="button"
+        size="sm"
+        variant="ghost"
+        title={tr("Отчёт для разработчика: версии, режим сети, счётчики и журнал. Без ключей, имён и файлов; ID сокращены")}
+        onClick={async () => {
+          const p = await run(() => api.saveDiagnostics(), tr("Диагностика сохранена в папку загрузок"));
+          if (p) await revealSaved(p);
+        }}
+      >
+        {tr("Сохранить диагностику")}
+      </Button>
+      {!isMobile && updateUrl.trim() && (
+        <>
+          {update ? (
+            <Button
+              type="button"
+              size="sm"
+              variant="primary"
+              loading={busy}
+              onClick={() => run(() => api.installUpdate())}
+              title={update.notes ?? undefined}
+            >
+              {tr("Установить ")}{update.version}{tr(" и перезапустить")}
+            </Button>
+          ) : (
+            <Button
+              type="button"
+              size="sm"
+              loading={busy}
+              onClick={async () => {
+                const r = await run(() => api.checkUpdate());
+                if (r !== undefined) setUpdate(r);
+              }}
+            >
+              {tr("Проверить обновления")}
+            </Button>
+          )}
+          {update === null && <span>{tr("установлена последняя версия")}</span>}
+        </>
+      )}
+    </div>
   );
 }
 
@@ -507,18 +647,18 @@ function useNotifications(state: AppState, toast: (k: "ok" | "error" | "info", t
       };
       for (const p of state.peers) {
         if (p.state === "incoming")
-          notify(`c:${p.id}:${p.knock}`, p.knock === "meet" ? "Заявка на встречу" : p.invite ? "Приглашение в комнату" : "Запрос на подключение", p.name || shortId(p.id));
-        if (p.friendRequest) notify(`f:${p.id}`, "Заявка в избранное", p.name || shortId(p.id), "info");
-        if (p.favorite) notify(`fav:${p.id}`, "Теперь в избранном", p.name || shortId(p.id), "ok");
+          notify(`c:${p.id}:${p.knock}`, p.knock === "meet" ? tr("Заявка на встречу") : p.invite ? tr("Приглашение в комнату") : tr("Запрос на подключение"), p.name || shortId(p.id));
+        if (p.friendRequest) notify(`f:${p.id}`, tr("Заявка в избранное"), p.name || shortId(p.id), "info");
+        if (p.favorite) notify(`fav:${p.id}`, tr("Теперь в избранном"), p.name || shortId(p.id), "ok");
       }
       for (const t of state.transfers) {
         const from = state.peers.find((p) => p.id === t.peerId);
-        if (t.state === "incoming") notify(`t:${t.id}`, `${from ? peerLabel(from) : "Собеседник"} отправляет файл`, `${t.name} · ${formatBytes(t.total)}`, "info");
-        if (t.state === "done" && !t.outgoing && !t.replyTo) notify(`d:${t.id}`, "Файл получен", t.name, "ok");
+        if (t.state === "incoming") notify(`t:${t.id}`, trf("{who} отправляет файл", { who: from ? peerLabel(from) : tr("Собеседник") }), `${t.name} · ${formatBytes(t.total)}`, "info");
+        if (t.state === "done" && !t.outgoing && !t.replyTo) notify(`d:${t.id}`, tr("Файл получен"), t.name, "ok");
         if (t.outgoing && t.feedback)
           notify(
             `fb:${t.id}:${t.feedback.ts}`,
-            `${from ? peerLabel(from) : "Тестировщик"}: ${t.feedback.verdict === "pass" ? "работает" : t.feedback.verdict === "fail" ? "есть проблемы" : "ответ"}`,
+            `${from ? peerLabel(from) : tr("Тестировщик")}: ${t.feedback.verdict === "pass" ? tr("работает") : t.feedback.verdict === "fail" ? tr("есть проблемы") : tr("ответ")}`,
             `${t.name}${t.feedback.text ? ` — ${t.feedback.text.slice(0, 80)}` : ""}`,
             "info",
           );

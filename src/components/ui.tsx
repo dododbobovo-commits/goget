@@ -1,3 +1,4 @@
+import { tr } from "../i18n";
 import {
   ButtonHTMLAttributes,
   ReactNode,
@@ -74,12 +75,39 @@ export function Modal({
   // button inside the sheet can hide the keyboard, the sheet slides down, and the synthesized
   // mouse events land on the backdrop — that must not dismiss (and lose) what was typed.
   const downOnBackdrop = useRef(false);
+  const box = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!onClose) return;
     const h = (e: KeyboardEvent) => e.key === "Escape" && onClose();
     window.addEventListener("keydown", h);
     return () => window.removeEventListener("keydown", h);
   }, [onClose]);
+  // Keyboard users: focus moves into the dialog, Tab stays inside it, and focus returns to the
+  // control that opened it (WCAG 2.4.3).
+  useEffect(() => {
+    const before = document.activeElement as HTMLElement | null;
+    const el = box.current;
+    if (el && !el.contains(document.activeElement)) el.focus();
+    const trap = (e: KeyboardEvent) => {
+      if (e.key !== "Tab" || !el) return;
+      const f = el.querySelectorAll<HTMLElement>('button:not([disabled]), input:not([disabled]), select, textarea, [href], [tabindex]:not([tabindex="-1"])');
+      if (!f.length) return;
+      const first = f[0];
+      const last = f[f.length - 1];
+      if (e.shiftKey && document.activeElement === first) {
+        e.preventDefault();
+        last.focus();
+      } else if (!e.shiftKey && document.activeElement === last) {
+        e.preventDefault();
+        first.focus();
+      }
+    };
+    window.addEventListener("keydown", trap);
+    return () => {
+      window.removeEventListener("keydown", trap);
+      before?.focus?.();
+    };
+  }, []);
   // Portal: a modal opened from an animated (transformed) row must still cover the whole window.
   return createPortal(
     <div
@@ -91,15 +119,17 @@ export function Modal({
       }}
     >
       <div
+        ref={box}
+        tabIndex={-1}
         role="dialog"
         aria-modal="true"
         aria-label={title}
-        className={`w-full ${width} rounded-[var(--radius-card)] border border-line bg-panel shadow-2xl max-sm:max-w-none max-sm:rounded-b-none`}
+        className={`w-full ${width} rounded-[var(--radius-card)] border border-line bg-panel shadow-2xl outline-none max-sm:max-w-none max-sm:rounded-b-none`}
       >
         <div className="flex h-11 items-center justify-between border-b border-line pr-2 pl-4">
           <h2 className="text-sm font-semibold">{title}</h2>
           {onClose && (
-            <IconButton label="Закрыть" onClick={onClose}>
+            <IconButton label={tr("Закрыть")} onClick={onClose}>
               <X size={15} />
             </IconButton>
           )}

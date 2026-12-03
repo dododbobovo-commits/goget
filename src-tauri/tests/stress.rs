@@ -10,7 +10,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use goget_lib::node::{MAX_PEERS, MAX_ROOM_MEMBERS, Node, NodeConfig};
-use goget_lib::proto::{self, ALPN, Msg, PROTOCOL_VERSION, Verdict};
+use goget_lib::proto::{self, ALPN, BuildInfo, Msg, PROTOCOL_VERSION, Verdict};
 use goget_lib::store::{Settings, save_json};
 use iroh::address_lookup::MemoryLookup;
 use serde_json::Value;
@@ -44,6 +44,7 @@ async fn start_at(lookup: &MemoryLookup, name: &str, root: PathBuf) -> TNode {
             download_dir: dl.to_string_lossy().into(),
             relay_url: String::new(),
             relay_only: false,
+            update_url: String::new(),
         },
     )
     .unwrap();
@@ -637,6 +638,7 @@ async fn hostile_peer_does_not_break_host() {
             name: "evil".into(),
             invite: None,
             intent: None,
+            app: None,
         },
     )
     .await
@@ -1153,7 +1155,10 @@ async fn tester_answers_build_and_history_survives_restart() {
     befriend(&host, &m).await;
     let room = host.node.create_room("QA", 5).unwrap();
     host.node.invite_to_room(&room, vec![m.id.clone()]).unwrap();
-    wait_for("joined", 30, || member_status(&host.node, &room, &m.id) == "joined").await;
+    wait_for("joined", 30, || {
+        member_status(&host.node, &room, &m.id) == "joined"
+    })
+    .await;
 
     let src = tmp("src");
     let build = write_file(&src, "game.bin", 400_000, 4);
@@ -1168,8 +1173,16 @@ async fn tester_answers_build_and_history_survives_restart() {
     .await;
 
     // Only the recipient of a build can answer it.
-    assert!(host.node.send_feedback(&tid, Verdict::Pass, "я сам", vec![]).is_err());
-    assert!(m.node.send_feedback(&tid, Verdict::Note, "  ", vec![]).is_err());
+    assert!(
+        host.node
+            .send_feedback(&tid, Verdict::Pass, "я сам", vec![])
+            .is_err()
+    );
+    assert!(
+        m.node
+            .send_feedback(&tid, Verdict::Note, "  ", vec![])
+            .is_err()
+    );
 
     let log = write_file(&tmp("logs"), "crash.log", 20_000, 7);
     let delivered = m
@@ -1183,9 +1196,13 @@ async fn tester_answers_build_and_history_survives_restart() {
     })
     .await;
     wait_for("attachment arrives", 30, || {
-        state(&host.node)["transfers"].as_array().unwrap().iter().any(|t| {
-            t["replyTo"] == tid.as_str() && t["state"] == "done" && t["room"] == room.as_str()
-        })
+        state(&host.node)["transfers"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|t| {
+                t["replyTo"] == tid.as_str() && t["state"] == "done" && t["room"] == room.as_str()
+            })
     })
     .await;
     assert_eq!(read(&host.dl.join("crash.log")), read(&log));
@@ -1266,4 +1283,178 @@ async fn answer_waits_for_sender_to_come_online() {
             && transfer(&m.node, &tid)["feedback"]["delivered"] == true
     })
     .await;
+}
+
+/// A build handed out to a member who is offline waits (also across an owner restart) and
+/// leaves on its own once the member is back: the member's app redials the room owner.
+#[tokio::test(flavor = "multi_thread", worker_threads = 8)]
+async fn offline_member_gets_build_when_back() {
+    let lookup = MemoryLookup::new();
+    let host = start(&lookup, "owner").await;
+    let m = start(&lookup, "tester").await;
+    let _a = auto_accept(&host.node);
+    let _b = auto_accept(&m.node);
+    befriend(&host, &m).await;
+    let room = host.node.create_room("QA", 5).unwrap();
+    host.node.invite_to_room(&room, vec![m.id.clone()]).unwrap();
+    wait_for("joined", 30, || {
+        member_status(&host.node, &room, &m.id) == "joined"
+    })
+    .await;
+
+    // The tester goes offline.
+    let m_root = m.root.clone();
+    m.node.shutdown().await;
+    drop(m);
+    drop(_b);
+    wait_for("tester gone", 30, || {
+        peer_state(&host.node, &state_peer_id(&host.node, "tester")) == "disconnected"
+    })
+    .await;
+    let m_id = state_peer_id(&host.node, "tester");
+
+    let file = write_file(&tmp("src"), "game-1.5.zip", 300_000, 11);
+    let info = BuildInfo {
+        version: "1.5.0".into(),
+        notes: "Проверить сохранения".into(),
+    };
+    let tid = host
+        .node
+        .hand_out(vec![m_id.clone()], vec![s(&file)], room.clone(), Some(info))
+        .unwrap()[0]
+        .clone();
+    assert_eq!(transfer(&host.node, &tid)["state"], "waiting");
+
+    // The owner restarts too: the waiting hand-out survives.
+    let h_root = host.root.clone();
+    host.node.shutdown().await;
+    drop(host);
+    drop(_a);
+    let host = start_at(&lookup, "owner", h_root).await;
+    let _a = auto_accept(&host.node);
+    assert_eq!(transfer(&host.node, &tid)["state"], "waiting");
+
+    // The tester comes back; nobody presses "connect".
+    let m = start_at(&lookup, "tester", m_root).await;
+    let _b = auto_accept(&m.node);
+    wait_for("build delivered after reconnect", 90, || {
+        transfer(&host.node, &tid)["state"] == "done" && transfer(&m.node, &tid)["state"] == "done"
+    })
+    .await;
+    let got = transfer(&m.node, &tid);
+    assert_eq!(got["build"]["version"], "1.5.0", "{got}");
+    assert_eq!(got["build"]["notes"], "Проверить сохранения");
+    assert_eq!(got["room"], room.as_str());
+    assert_eq!(read(&m.dl.join("game-1.5.zip")), read(&file));
+}
+
+/// A peer that speaks another protocol version gets a machine-readable "outdated" reject.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn other_protocol_version_is_rejected_as_outdated() {
+    let lookup = MemoryLookup::new();
+    let host = start(&lookup, "host").await;
+    let _a = auto_accept(&host.node);
+    let host_id: iroh::EndpointId = host.id.parse().unwrap();
+    let ep = raw_endpoint(&lookup).await;
+    let conn = ep.connect(host_id, ALPN).await.unwrap();
+    let (mut send, mut recv) = conn.open_bi().await.unwrap();
+    proto::write_frame(
+        &mut send,
+        &Msg::Hello {
+            version: PROTOCOL_VERSION + 1,
+            name: "future".into(),
+            invite: None,
+            intent: None,
+            app: Some("9.9.9".into()),
+        },
+    )
+    .await
+    .unwrap();
+    let reply: Option<Msg> =
+        tokio::time::timeout(Duration::from_secs(10), proto::read_frame(&mut recv))
+            .await
+            .unwrap()
+            .unwrap();
+    match reply {
+        Some(Msg::Reject { code, .. }) => assert_eq!(code.as_deref(), Some("outdated")),
+        other => panic!("expected an outdated reject, got {other:?}"),
+    }
+}
+
+fn state_peer_id(n: &Node, name: &str) -> String {
+    peers(n)
+        .iter()
+        .find(|p| p["name"] == name)
+        .and_then(|p| p["id"].as_str())
+        .unwrap_or_default()
+        .to_string()
+}
+
+/// With "newcomers get the latest build" on, whoever joins later receives the newest hand-out
+/// (with its notes) without the owner doing anything.
+#[tokio::test(flavor = "multi_thread", worker_threads = 8)]
+async fn newcomer_gets_latest_build() {
+    let lookup = MemoryLookup::new();
+    let host = start(&lookup, "owner").await;
+    let early = start(&lookup, "early").await;
+    let late = start(&lookup, "late").await;
+    let _a = [
+        auto_accept(&host.node),
+        auto_accept(&early.node),
+        auto_accept(&late.node),
+    ];
+    befriend(&host, &early).await;
+    befriend(&host, &late).await;
+    let room = host.node.create_room("QA", 5).unwrap();
+    host.node.set_room_give_latest(&room, true).unwrap();
+    host.node
+        .invite_to_room(&room, vec![early.id.clone()])
+        .unwrap();
+    wait_for("early joined", 30, || {
+        member_status(&host.node, &room, &early.id) == "joined"
+    })
+    .await;
+
+    let src = tmp("src");
+    let old = write_file(&src, "app-1.0.zip", 50_000, 1);
+    let new = write_file(&src, "app-1.1.zip", 80_000, 2);
+    host.node
+        .hand_out(vec![early.id.clone()], vec![s(&old)], room.clone(), None)
+        .unwrap();
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    let info = BuildInfo {
+        version: "1.1".into(),
+        notes: "новый экран входа".into(),
+    };
+    host.node
+        .hand_out(
+            vec![early.id.clone()],
+            vec![s(&new)],
+            room.clone(),
+            Some(info),
+        )
+        .unwrap();
+
+    host.node
+        .invite_to_room(&room, vec![late.id.clone()])
+        .unwrap();
+    wait_for("late member gets 1.1", 60, || {
+        state(&late.node)["transfers"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|t| {
+                t["name"] == "app-1.1.zip" && t["state"] == "done" && t["build"]["version"] == "1.1"
+            })
+    })
+    .await;
+    assert_eq!(read(&late.dl.join("app-1.1.zip")), read(&new));
+    // Only the newest build, not the whole history.
+    assert!(
+        !state(&late.node)["transfers"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|t| t["name"] == "app-1.0.zip")
+    );
 }

@@ -1,3 +1,4 @@
+import { tr } from "./i18n";
 import { invoke } from "@tauri-apps/api/core";
 import { listen, UnlistenFn } from "@tauri-apps/api/event";
 
@@ -19,6 +20,8 @@ export interface OwnedRoom {
   /** Slots chosen at creation (1..100); invited + joined members count towards it. */
   maxMembers: number;
   members: { id: string; status: MemberStatus }[];
+  /** Newcomers automatically get the latest build handed out in this room. */
+  giveLatest: boolean;
 }
 
 /** A room someone else owns and we joined. */
@@ -62,6 +65,7 @@ export interface PeerView {
 }
 
 export type TransferState =
+  | "waiting"
   | "preparing"
   | "offered"
   | "incoming"
@@ -75,6 +79,12 @@ export type TransferState =
 
 /** Tester's answer to a build. */
 export type Verdict = "pass" | "fail" | "note";
+
+/** Version and "what to test" notes attached to a room hand-out. */
+export interface BuildInfo {
+  version: string;
+  notes: string;
+}
 
 export interface Feedback {
   verdict: Verdict;
@@ -109,6 +119,8 @@ export interface TransferView {
   feedback: Feedback | null;
   /** Attachments to an answer: id of the build they belong to. */
   replyTo: string | null;
+  /** Version and notes from the room owner (room hand-outs). */
+  build: BuildInfo | null;
 }
 
 export interface Identity {
@@ -124,6 +136,13 @@ export interface Settings {
   relayUrl: string;
   /** Never connect directly: peers see only the relay, not our IP. Applied on restart. */
   relayOnly: boolean;
+  /** Where to look for signed updates (desktop). Empty = never check. */
+  updateUrl: string;
+}
+
+export interface UpdateInfo {
+  version: string;
+  notes: string | null;
 }
 
 export interface AppState {
@@ -156,10 +175,13 @@ export const api = {
   forget: (peerId: string) => invoke<void>("forget_peer", { peerId }),
   rename: (peerId: string, name: string) => invoke<void>("rename_peer", { peerId, name }),
   send: (peerId: string, paths: string[]) => invoke<string>("send_paths", { peerId, paths }),
-  sendToMany: (peerIds: string[], paths: string[], room: string | null) =>
-    invoke<string[]>("send_to_many", { peerIds, paths, room }),
+  /** Room hand-outs reach offline members later (state "waiting"). */
+  sendToMany: (peerIds: string[], paths: string[], room: string | null, build: BuildInfo | null = null) =>
+    invoke<string[]>("send_to_many", { peerIds, paths, room, build }),
   createRoom: (name: string, maxMembers: number) => invoke<string>("create_room", { name, maxMembers }),
   setRoomSlots: (room: string, maxMembers: number) => invoke<void>("set_room_slots", { room, maxMembers }),
+  /** Newcomers automatically get the room's latest build. */
+  setRoomGiveLatest: (room: string, on: boolean) => invoke<void>("set_room_give_latest", { room, on }),
   renameRoom: (room: string, name: string) => invoke<void>("rename_room", { room, name }),
   deleteRoom: (room: string) => invoke<void>("delete_room", { room }),
   inviteToRoom: (room: string, invitees: string[]) => invoke<void>("invite_to_room", { room, invitees }),
@@ -169,6 +191,13 @@ export const api = {
   /** Answer a received build. Resolves to whether the answer already reached the sender. */
   sendFeedback: (transferId: string, verdict: Verdict, text: string, paths: string[]) =>
     invoke<boolean>("send_feedback", { transferId, verdict, text, paths }),
+  checkUpdate: () => invoke<UpdateInfo | null>("check_update"),
+  installUpdate: () => invoke<void>("install_update"),
+  appVersion: () => invoke<string>("app_version"),
+  /** Writes a report into the downloads folder, resolves to its path. */
+  saveDiagnostics: () => invoke<string>("save_diagnostics"),
+  /** Answers of a hand-out as "csv" or "md" in the downloads folder, resolves to its path. */
+  exportAnswers: (transferIds: string[], format: "csv" | "md") => invoke<string>("export_answers", { transferIds, format }),
   respondOffer: (transferId: string, accept: boolean) => invoke<void>("respond_offer", { transferId, accept }),
   cancel: (transferId: string) => invoke<void>("cancel_transfer", { transferId }),
   clearFinished: () => invoke<void>("clear_finished"),
@@ -182,8 +211,8 @@ export const isMobile = /Android|iPhone|iPad/i.test(navigator.userAgent);
 export const FINISHED: TransferState[] = ["done", "declined", "cancelled", "failed"];
 
 export function formatBytes(n: number): string {
-  if (n < 1024) return `${n} Б`;
-  const units = ["КБ", "МБ", "ГБ", "ТБ"];
+  if (n < 1024) return `${n} ${tr("Б")}`;
+  const units = [tr("КБ"), tr("МБ"), tr("ГБ"), tr("ТБ")];
   let v = n / 1024;
   let i = 0;
   while (v >= 1024 && i < units.length - 1) {

@@ -1,3 +1,4 @@
+import { tr } from "../i18n";
 import { useMemo } from "react";
 import { AppState, peerLabel } from "../api";
 import { Avatar, Checkbox, StatusDot } from "./ui";
@@ -32,14 +33,13 @@ export function InvitePicker({
   return (
     <div>
       <div className="mb-1 flex text-xs font-medium text-dim">
-        <span className="flex-1">Из избранного · выбрано {value.length}</span>
-        <span className={full ? "text-warn" : "text-mute"}>свободно слотов: {Math.max(0, limit - value.length)}</span>
+        <span className="flex-1">{tr("Из избранного · выбрано ")}{value.length}</span>
+        <span className={full ? "text-warn" : "text-mute"}>{tr("свободно слотов: ")}{Math.max(0, limit - value.length)}</span>
       </div>
       <div className="max-h-64 overflow-y-auto rounded-[var(--radius-ctl)] border border-line">
         {favorites.length === 0 && (
           <div className="px-3 py-3 text-xs leading-relaxed text-mute">
-            В избранном никого{exclude.length ? " не осталось" : ""}. Добавьте людей через поле «ID — заявка в избранное» слева: после
-            взаимного согласия их можно приглашать.
+            {tr("В избранном никого")}{exclude.length ? tr(" не осталось") : ""}{tr(". Добавьте людей через поле «ID — заявка в избранное» слева: после взаимного согласия их можно приглашать.")}
           </div>
         )}
         {favorites.map((p) => {

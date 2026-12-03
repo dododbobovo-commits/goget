@@ -31,11 +31,16 @@ pub enum Msg {
         /// Why we are knocking. Missing (older clients) = a plain connection request.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         intent: Option<Intent>,
+        /// App version of the dialer (e.g. "0.9.0"), for "please update" messages.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        app: Option<String>,
     },
     /// Answer from the accepting side.
     Welcome {
         version: u32,
         name: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        app: Option<String>,
     },
     /// Answer to a [`Intent::Friend`] knock: the other side added us to its favourites too.
     /// The connection is closed right after it.
@@ -227,6 +232,31 @@ pub struct Manifest {
     pub total: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub swarm: Option<SwarmMeta>,
+    /// Version and "what to test" notes for a build (signed together with the files).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub build: Option<BuildInfo>,
+}
+
+/// Optional release information attached to a hand-out.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct BuildInfo {
+    #[serde(default)]
+    pub version: String,
+    #[serde(default)]
+    pub notes: String,
+}
+
+pub const MAX_VERSION_LEN: usize = 64;
+pub const MAX_NOTES_LEN: usize = 4000;
+
+impl BuildInfo {
+    pub fn clean(&self) -> Option<BuildInfo> {
+        let b = BuildInfo {
+            version: sanitize_text(self.version.trim(), MAX_VERSION_LEN),
+            notes: sanitize_text(self.notes.trim(), MAX_NOTES_LEN),
+        };
+        (!b.version.is_empty() || !b.notes.is_empty()).then_some(b)
+    }
 }
 
 pub const SIGN_CONTEXT: &[u8] = b"goget-manifest-v1\0";

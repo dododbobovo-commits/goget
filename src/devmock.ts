@@ -9,7 +9,7 @@ const now = Date.now();
 
 const q = new URLSearchParams(location.search);
 const P = { knock: null, friendRequest: false, friendPending: false } as const;
-const T = { swarmLinks: null, fromPeers: null, feedback: null, replyTo: null } as const;
+const T = { swarmLinks: null, fromPeers: null, feedback: null, replyTo: null, build: null } as const;
 
 /** `?empty` = first start: no rooms, nobody in favourites. */
 const state: AppState = q.has("empty")
@@ -30,13 +30,14 @@ const state: AppState = q.has("empty")
       transfers: [
         { ...T, id: "t1", peerId: id(1), outgoing: true, name: "game-1.4.0-win64.zip", fileCount: 1, total: 734003200, transferred: 412000000, bytesPerSec: 38_400_000, state: "active", error: null, manifestHash: "a1b2c3".repeat(10) + "abcd", signatureOk: null, savedPath: null, createdAt: now - 20000, batch: "b1", room: "r1", swarmLinks: 3 },
         { ...T, id: "t2", peerId: id(2), outgoing: true, name: "game-1.4.0-win64.zip", fileCount: 1, total: 734003200, transferred: 120000000, bytesPerSec: 9_000_000, state: "active", error: null, manifestHash: null, signatureOk: null, savedPath: null, createdAt: now - 20000, batch: "b1", room: "r1", swarmLinks: 2 },
+        { ...T, id: "t13", peerId: id(3), outgoing: true, name: "game-1.4.0-win64.zip", fileCount: 1, total: 734003200, transferred: 0, bytesPerSec: 0, state: "waiting", error: null, manifestHash: null, signatureOk: null, savedPath: null, createdAt: now - 20000, batch: "b1", room: "r1" },
         { ...T, id: "t3", peerId: id(1), outgoing: false, name: "crash-logs", fileCount: 14, total: 2_400_000, transferred: 0, bytesPerSec: 0, state: "incoming", error: null, manifestHash: "9f8e7d".repeat(10) + "ffff", signatureOk: true, savedPath: null, createdAt: now - 5000, batch: null, room: null },
         { ...T, id: "t4", peerId: id(1), outgoing: true, name: "hotfix-1.3.9.apk", fileCount: 1, total: 58_000_000, transferred: 58_000_000, bytesPerSec: 0, state: "done", error: null, manifestHash: null, signatureOk: true, savedPath: null, createdAt: now - 600000, batch: null, room: null },
         { ...T, id: "t7", peerId: id(1), outgoing: true, name: "game-1.3.9-win64.zip", fileCount: 1, total: 701_000_000, transferred: 701_000_000, bytesPerSec: 0, state: "done", error: null, manifestHash: null, signatureOk: true, savedPath: null, createdAt: now - 7200000, batch: "b0", room: "r1", feedback: { verdict: "fail", text: "Вылет при загрузке 3-го уровня (Win 11, RTX 3060). Шаги: новая игра → пропустить заставку → уровень 3. Лог приложил.", ts: now - 3000000, delivered: true } },
         { ...T, id: "t8", peerId: id(2), outgoing: true, name: "game-1.3.9-win64.zip", fileCount: 1, total: 701_000_000, transferred: 701_000_000, bytesPerSec: 0, state: "done", error: null, manifestHash: null, signatureOk: true, savedPath: null, createdAt: now - 7200000, batch: "b0", room: "r1", feedback: { verdict: "pass", text: "Прошёл всё, ок", ts: now - 2000000, delivered: true } },
         { ...T, id: "t9", peerId: id(3), outgoing: true, name: "game-1.3.9-win64.zip", fileCount: 1, total: 701_000_000, transferred: 701_000_000, bytesPerSec: 0, state: "done", error: null, manifestHash: null, signatureOk: true, savedPath: null, createdAt: now - 7200000, batch: "b0", room: "r1" },
         { ...T, id: "t10", peerId: id(1), outgoing: false, name: "crash-2026-12-03.log", fileCount: 1, total: 48_000, transferred: 0, bytesPerSec: 0, state: "incoming", error: null, manifestHash: null, signatureOk: true, savedPath: null, createdAt: now - 2900000, batch: null, room: "r1", replyTo: "t7" },
-        { ...T, id: "t11", peerId: id(2), outgoing: false, name: "tools-2.0.zip", fileCount: 1, total: 300_000_000, transferred: 300_000_000, bytesPerSec: 0, state: "done", error: null, manifestHash: null, signatureOk: true, savedPath: "/tmp/tools-2.0.zip", createdAt: now - 900000, batch: null, room: "r2", feedback: { verdict: "note", text: "Работает, но установщик просит права администратора", ts: now - 800000, delivered: false } },
+        { ...T, id: "t11", peerId: id(2), outgoing: false, name: "tools-2.0.zip", fileCount: 1, total: 300_000_000, transferred: 300_000_000, bytesPerSec: 0, state: "done", error: null, manifestHash: null, signatureOk: true, savedPath: "/tmp/tools-2.0.zip", createdAt: now - 900000, batch: null, room: "r2", build: { version: "2.0.0", notes: "Новый установщик. Проверьте установку без прав администратора и обновление поверх 1.9." }, feedback: { verdict: "note", text: "Работает, но установщик просит права администратора", ts: now - 800000, delivered: false } },
         { ...T, id: "t12", peerId: id(2), outgoing: false, name: "tools-1.9.zip", fileCount: 1, total: 290_000_000, transferred: 290_000_000, bytesPerSec: 0, state: "done", error: null, manifestHash: null, signatureOk: true, savedPath: "/tmp/tools-1.9.zip", createdAt: now - 1900000, batch: null, room: "r2" },
         { ...T, id: "t6", peerId: id(2), outgoing: false, name: "tools-2.1.zip", fileCount: 1, total: 310_000_000, transferred: 190_000_000, bytesPerSec: 21_000_000, state: "active", error: null, manifestHash: null, signatureOk: true, savedPath: null, createdAt: now - 30000, batch: null, room: "r2", swarmLinks: 4, fromPeers: 120_000_000 },
       ],
@@ -46,6 +47,7 @@ const state: AppState = q.has("empty")
           name: "QA сборка 1.4",
           created: now - 3600000,
           maxMembers: 20,
+          giveLatest: true,
           members: [
             { id: id(1), status: "joined" },
             { id: id(2), status: "joined" },
@@ -66,7 +68,9 @@ export function installDevMock() {
       case "get_state":
         return state;
       case "get_settings":
-        return { name: "Я", downloadDir: "/storage/emulated/0/Download/GoGet", relayUrl: "", relayOnly: false };
+        return { name: "Я", downloadDir: "/storage/emulated/0/Download/GoGet", relayUrl: "", relayOnly: false, updateUrl: "" };
+      case "app_version":
+        return "0.9.0";
       case "send_feedback":
         return false;
       case "get_id_qr":

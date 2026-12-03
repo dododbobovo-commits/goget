@@ -1,0 +1,45 @@
+name: nightly
+
+# Heavy and network tests that are too slow (or need the internet) for every push.
+on:
+  schedule:
+    - cron: "17 2 * * *"
+  workflow_dispatch:
+
+jobs:
+  heavy:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - name: Linux system deps
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf libdbus-1-dev pkg-config
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+      - name: All tests in release mode (100-node rooms, floods, swarm)
+        working-directory: src-tauri
+        run: cargo test --locked --release
+      - name: Relay-only over the real public relays
+        working-directory: src-tauri
+        run: cargo test --locked --release --test relay_only -- --ignored --nocapture
+      - name: Load test (opt-in, ignored by default)
+        working-directory: src-tauri
+        run: cargo test --locked --release --test load -- --ignored --nocapture
+
+  fuzz:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@nightly
+      - run: cargo install cargo-fuzz --locked
+      - name: Fuzz the wire format (5 min per target)
+        working-directory: src-tauri/fuzz
+        run: |
+          for t in $(cargo fuzz list); do
+            cargo fuzz run "$t" -- -max_total_time=300 || exit 1
+          done
