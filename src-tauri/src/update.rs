@@ -9,7 +9,7 @@ use base64::Engine;
 use serde::Deserialize;
 
 /// The project's releases. A fork's CI overrides it with `GOGET_UPDATE_URL` at build time.
-pub const DEFAULT_URL: &str = "https://github.com/dododbobovo/goget/releases/latest/download/latest.json";
+pub const DEFAULT_URL: &str = "https://github.com/dododbobovo-commits/goget/releases/latest/download/latest.json";
 
 pub const BUILTIN_URL: &str = match option_env!("GOGET_UPDATE_URL") {
     Some(u) => u,

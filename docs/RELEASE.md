@@ -24,7 +24,7 @@ keyPassword=...
 ## Выпуск через GitHub Releases
 
 Обновления берутся из последнего релиза репозитория
-`https://github.com/dododbobovo/goget/releases/latest/download/latest.json` — адрес зашит в
+`https://github.com/dododbobovo-commits/goget/releases/latest/download/latest.json` — адрес зашит в
 `src-tauri/src/update.rs` (`DEFAULT_URL`), так что и локальные сборки его знают. CI подставляет адрес
 своего репозитория (`GOGET_UPDATE_URL`), поэтому форк обновляется из своих релизов. Поле «Адрес
 обновлений» в настройках нужно только для своего сервера.

@@ -182,7 +182,9 @@ jobs:
           path: dist-android/*
 
   release:
-    if: startsWith(github.ref, 'refs/tags/v')
+    # Publish what was built even if one platform failed (its installer is then missing; the
+    # updater offers the release only to platforms present in latest.json).
+    if: startsWith(github.ref, 'refs/tags/v') && !cancelled()
     needs: [frontend, desktop, android]
     runs-on: ubuntu-22.04
     permissions:
@@ -197,7 +199,7 @@ jobs:
       - uses: softprops/action-gh-release@v2
         with:
           files: release/*
-          fail_on_unmatched_files: true
+          fail_on_unmatched_files: false
           prerelease: false
           make_latest: true
           generate_release_notes: true
