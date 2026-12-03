@@ -8,9 +8,13 @@ use anyhow::{Context, Result, bail};
 use base64::Engine;
 use serde::Deserialize;
 
-/// Set by CI for release builds, e.g.
-/// `https://github.com/<owner>/<repo>/releases/latest/download/latest.json`.
-pub const BUILTIN_URL: Option<&str> = option_env!("GOGET_UPDATE_URL");
+/// The project's releases. A fork's CI overrides it with `GOGET_UPDATE_URL` at build time.
+pub const DEFAULT_URL: &str = "https://github.com/dododbobovo/goget/releases/latest/download/latest.json";
+
+pub const BUILTIN_URL: &str = match option_env!("GOGET_UPDATE_URL") {
+    Some(u) => u,
+    None => DEFAULT_URL,
+};
 
 /// The URL to check: the user's own setting wins, otherwise the one baked into the build.
 pub fn endpoint(user_url: &str) -> Option<String> {
@@ -18,10 +22,8 @@ pub fn endpoint(user_url: &str) -> Option<String> {
     if !u.is_empty() {
         return Some(u.to_string());
     }
-    BUILTIN_URL
-        .map(str::trim)
-        .filter(|u| u.starts_with("https://"))
-        .map(String::from)
+    let u = BUILTIN_URL.trim();
+    u.starts_with("https://").then(|| u.to_string())
 }
 
 #[derive(Deserialize)]
@@ -97,6 +99,12 @@ pub fn verify(pubkey_b64: &str, signature_b64: &str, data: &[u8]) -> Result<()> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn endpoint_prefers_user_url() {
+        assert_eq!(endpoint(" https://my/latest.json ").as_deref(), Some("https://my/latest.json"));
+        assert!(endpoint("").unwrap().starts_with("https://github.com/"));
+    }
 
     #[test]
     fn versions() {
