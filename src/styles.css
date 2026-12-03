@@ -1,0 +1,130 @@
+@import "tailwindcss";
+
+/* Design tokens. Contrast of every text/background pair is checked by scripts/contrast.mjs (WCAG AA). */
+@theme {
+  --font-sans: "Segoe UI Variable Text", "Segoe UI", "Roboto", "Inter", "Noto Sans", system-ui, sans-serif;
+  --font-mono: "Cascadia Mono", "JetBrains Mono", "Roboto Mono", "Consolas", ui-monospace, monospace;
+
+  --color-bg: #0e1014;
+  --color-panel: #15181e;
+  --color-raised: #1c2028;
+  --color-hover: #232833;
+  --color-line: #2a2f3a;
+  --color-ink: #e8eaef;
+  --color-dim: #a3aab7;
+  --color-mute: #8a92a0;
+  --color-accent: #2f6fed;
+  --color-accent-text: #79a7ff;
+  --color-accent-ink: #ffffff;
+  --color-ok: #3fcf86;
+  --color-warn: #f0b429;
+  --color-bad: #ff7a85;
+
+  --radius-ctl: 6px;
+  --radius-card: 10px;
+
+  --animate-in: fade-in 150ms ease-out;
+  --animate-toast: toast-in 180ms ease-out;
+}
+
+@media (prefers-color-scheme: light) {
+  :root {
+    --color-bg: #f3f4f7;
+    --color-panel: #ffffff;
+    --color-raised: #f0f2f5;
+    --color-hover: #e7eaf0;
+    --color-line: #dde1e8;
+    --color-ink: #161a22;
+    --color-dim: #4c5463;
+    --color-mute: #5f6774;
+    --color-accent: #2f6fed;
+    --color-accent-text: #1f5bd4;
+    --color-ok: #137343;
+    --color-warn: #8a5a00;
+    --color-bad: #c02c3a;
+  }
+}
+
+@keyframes fade-in {
+  from {
+    opacity: 0;
+    transform: translateY(2px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes pulse-dot {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.35;
+  }
+}
+.pulse {
+  animation: pulse-dot 1.2s ease-in-out infinite;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  background: var(--color-bg);
+  color: var(--color-ink);
+  font-family: var(--font-sans);
+  font-size: 13px;
+  line-height: 1.4;
+  -webkit-font-smoothing: antialiased;
+  -webkit-tap-highlight-color: transparent;
+  user-select: none;
+  overflow: hidden;
+  /* Android: keep content clear of system bars / notch */
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+  box-sizing: border-box;
+}
+
+.selectable {
+  user-select: text;
+}
+
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+::-webkit-scrollbar-thumb {
+  background: var(--color-line);
+  border-radius: 8px;
+  border: 2px solid transparent;
+  background-clip: padding-box;
+}
+
+:focus-visible {
+  outline: 2px solid var(--color-accent-text);
+  outline-offset: 1px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}

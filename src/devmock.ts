@@ -1,0 +1,74 @@
+// Design-review mode: when the UI is opened in a plain browser during development (no Tauri
+// runtime), fake the backend with representative data so layouts can be checked at any width,
+// e.g. the phone layout in a mobile viewport. Never included in production builds.
+import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
+import type { AppState } from "./api";
+
+const id = (n: number) => n.toString(16).padStart(2, "0").repeat(32);
+const now = Date.now();
+
+const q = new URLSearchParams(location.search);
+const P = { knock: null, friendRequest: false, friendPending: false } as const;
+const T = { swarmLinks: null, fromPeers: null } as const;
+
+/** `?empty` = first start: no rooms, nobody in favourites. */
+const state: AppState = q.has("empty")
+  ? { online: true, homeRelay: "https://euc1-1.relay.n0.iroh.link/", maxPeers: 100, maxRoomMembers: 100, activePeers: 0, peers: [], transfers: [], rooms: [], joinedRooms: [], invites: [] }
+  : {
+      online: true,
+      homeRelay: "https://euc1-1.relay.n0.iroh.link/",
+      maxPeers: 100,
+      maxRoomMembers: 100,
+      activePeers: 2,
+      peers: [
+        { ...P, id: id(1), name: "Аня (QA)", state: "connected", sas: ["🦊", "🌵", "🚀", "🍓"], verified: true, isContact: true, path: "direct", messages: [{ fromMe: false, text: "Жду сборку 1.4", ts: now - 60000 }], lastError: null, favorite: true, invite: null },
+        { ...P, id: id(2), name: "Миша", state: "disconnected", sas: ["🐼", "🔔", "🍀", "⚓"], verified: false, isContact: true, path: "", messages: [], lastError: null, favorite: true, invite: null },
+        { ...P, id: id(3), name: "Телефон Pixel", state: q.has("incoming") ? "incoming" : "disconnected", knock: q.has("incoming") ? "meet" : null, sas: ["🐙", "🌈", "🎸", "🍕"], verified: false, isContact: true, path: "", messages: [], lastError: null, favorite: true, invite: null },
+        { ...P, id: id(4), name: "Сервер CI", state: "disconnected", sas: ["🦉", "🍁", "⭐", "🚲"], verified: false, isContact: false, path: "", messages: [], lastError: null, favorite: false, invite: null, friendRequest: true },
+        { ...P, id: id(5), name: "", state: "disconnected", sas: ["🐝", "🍋", "🎈", "🧭"], verified: false, isContact: false, path: "", messages: [], lastError: null, favorite: false, invite: null, friendPending: true },
+      ],
+      transfers: [
+        { ...T, id: "t1", peerId: id(1), outgoing: true, name: "game-1.4.0-win64.zip", fileCount: 1, total: 734003200, transferred: 412000000, bytesPerSec: 38_400_000, state: "active", error: null, manifestHash: "a1b2c3".repeat(10) + "abcd", signatureOk: null, savedPath: null, createdAt: now - 20000, batch: "b1", room: "r1", swarmLinks: 3 },
+        { ...T, id: "t2", peerId: id(2), outgoing: true, name: "game-1.4.0-win64.zip", fileCount: 1, total: 734003200, transferred: 120000000, bytesPerSec: 9_000_000, state: "active", error: null, manifestHash: null, signatureOk: null, savedPath: null, createdAt: now - 20000, batch: "b1", room: "r1", swarmLinks: 2 },
+        { ...T, id: "t3", peerId: id(1), outgoing: false, name: "crash-logs", fileCount: 14, total: 2_400_000, transferred: 0, bytesPerSec: 0, state: "incoming", error: null, manifestHash: "9f8e7d".repeat(10) + "ffff", signatureOk: true, savedPath: null, createdAt: now - 5000, batch: null, room: null },
+        { ...T, id: "t4", peerId: id(1), outgoing: true, name: "hotfix-1.3.9.apk", fileCount: 1, total: 58_000_000, transferred: 58_000_000, bytesPerSec: 0, state: "done", error: null, manifestHash: null, signatureOk: true, savedPath: null, createdAt: now - 600000, batch: null, room: null },
+        { ...T, id: "t6", peerId: id(2), outgoing: false, name: "tools-2.1.zip", fileCount: 1, total: 310_000_000, transferred: 190_000_000, bytesPerSec: 21_000_000, state: "active", error: null, manifestHash: null, signatureOk: true, savedPath: null, createdAt: now - 30000, batch: null, room: "r2", swarmLinks: 4, fromPeers: 120_000_000 },
+      ],
+      rooms: [
+        {
+          id: "r1",
+          name: "QA сборка 1.4",
+          created: now - 3600000,
+          maxMembers: 20,
+          members: [
+            { id: id(1), status: "joined" },
+            { id: id(2), status: "joined" },
+            { id: id(3), status: "invited" },
+          ],
+        },
+      ],
+      joinedRooms: [{ id: "r2", name: "Мишины тесты", owner: id(2), members: 3 }],
+      invites: q.has("invite") ? [{ roomId: "r3", name: "Бета для iOS", from: id(1), members: 5 }] : [],
+    };
+
+export function installDevMock() {
+  mockWindows("main");
+  mockIPC((cmd) => {
+    switch (cmd) {
+      case "get_identity":
+        return { id: id(9), name: "Я", firstRun: false };
+      case "get_state":
+        return state;
+      case "get_settings":
+        return { name: "Я", downloadDir: "/storage/emulated/0/Download/GoGet", relayUrl: "" };
+      case "get_id_qr":
+        return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><rect width="10" height="10" fill="#fff"/><rect x="1" y="1" width="3" height="3"/><rect x="6" y="1" width="3" height="3"/><rect x="1" y="6" width="3" height="3"/></svg>`;
+      case "plugin:event|listen":
+        return 1;
+      case "plugin:notification|is_permission_granted":
+        return true;
+      default:
+        return null;
+    }
+  });
+}
