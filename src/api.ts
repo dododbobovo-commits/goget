@@ -73,6 +73,17 @@ export type TransferState =
   | "cancelled"
   | "failed";
 
+/** Tester's answer to a build. */
+export type Verdict = "pass" | "fail" | "note";
+
+export interface Feedback {
+  verdict: Verdict;
+  text: string;
+  ts: number;
+  /** Our own answer reached the sender (false = will be sent on the next connection). */
+  delivered: boolean;
+}
+
 export interface TransferView {
   id: string;
   peerId: string;
@@ -94,6 +105,10 @@ export interface TransferView {
   swarmLinks: number | null;
   /** Swarm downloads: bytes that came from other members, not from the owner. */
   fromPeers: number | null;
+  /** Answer to this build: received (outgoing) or given by us (incoming). */
+  feedback: Feedback | null;
+  /** Attachments to an answer: id of the build they belong to. */
+  replyTo: string | null;
 }
 
 export interface Identity {
@@ -107,6 +122,8 @@ export interface Settings {
   downloadDir: string;
   /** Empty string = public relays. */
   relayUrl: string;
+  /** Never connect directly: peers see only the relay, not our IP. Applied on restart. */
+  relayOnly: boolean;
 }
 
 export interface AppState {
@@ -149,6 +166,9 @@ export const api = {
   kickMember: (room: string, peerId: string) => invoke<void>("kick_member", { room, peerId }),
   respondInvite: (room: string, accept: boolean) => invoke<void>("respond_invite", { room, accept }),
   setFavorite: (peerId: string, favorite: boolean) => invoke<void>("set_favorite", { peerId, favorite }),
+  /** Answer a received build. Resolves to whether the answer already reached the sender. */
+  sendFeedback: (transferId: string, verdict: Verdict, text: string, paths: string[]) =>
+    invoke<boolean>("send_feedback", { transferId, verdict, text, paths }),
   respondOffer: (transferId: string, accept: boolean) => invoke<void>("respond_offer", { transferId, accept }),
   cancel: (transferId: string) => invoke<void>("cancel_transfer", { transferId }),
   clearFinished: () => invoke<void>("clear_finished"),

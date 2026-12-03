@@ -8,6 +8,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { createPortal } from "react-dom";
 import { X, Loader2, CheckCircle2, AlertCircle, Info } from "lucide-react";
 
 type Variant = "primary" | "ghost" | "outline" | "danger" | "ok" | "subtle";
@@ -75,7 +76,8 @@ export function Modal({
     window.addEventListener("keydown", h);
     return () => window.removeEventListener("keydown", h);
   }, [onClose]);
-  return (
+  // Portal: a modal opened from an animated (transformed) row must still cover the whole window.
+  return createPortal(
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4 animate-in max-sm:items-end max-sm:p-0"
       onMouseDown={(e) => e.target === e.currentTarget && onClose?.()}
@@ -96,7 +98,8 @@ export function Modal({
         </div>
         <div className="p-4">{children}</div>
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }
 

@@ -1866,6 +1866,7 @@ dependencies = [
  "hex",
  "iroh",
  "keyring",
+ "libc",
  "qrcode",
  "rand 0.9.5",
  "serde",
@@ -1882,6 +1883,7 @@ dependencies = [
  "tracing-subscriber",
  "uuid",
  "walkdir",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

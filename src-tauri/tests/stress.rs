@@ -10,7 +10,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use goget_lib::node::{MAX_PEERS, MAX_ROOM_MEMBERS, Node, NodeConfig};
-use goget_lib::proto::{self, ALPN, Msg, PROTOCOL_VERSION};
+use goget_lib::proto::{self, ALPN, Msg, PROTOCOL_VERSION, Verdict};
 use goget_lib::store::{Settings, save_json};
 use iroh::address_lookup::MemoryLookup;
 use serde_json::Value;
@@ -19,6 +19,7 @@ struct TNode {
     node: Arc<Node>,
     id: String,
     dl: PathBuf,
+    root: PathBuf,
 }
 
 fn tmp(name: &str) -> PathBuf {
@@ -28,7 +29,11 @@ fn tmp(name: &str) -> PathBuf {
 }
 
 async fn start(lookup: &MemoryLookup, name: &str) -> TNode {
-    let root = tmp(name);
+    start_at(lookup, name, tmp(name)).await
+}
+
+/// Start (or restart) a node whose data lives in `root`.
+async fn start_at(lookup: &MemoryLookup, name: &str, root: PathBuf) -> TNode {
     let data = root.join("data");
     let dl = root.join("dl");
     std::fs::create_dir_all(&data).unwrap();
@@ -38,6 +43,7 @@ async fn start(lookup: &MemoryLookup, name: &str) -> TNode {
             name: name.into(),
             download_dir: dl.to_string_lossy().into(),
             relay_url: String::new(),
+            relay_only: false,
         },
     )
     .unwrap();
@@ -53,7 +59,7 @@ async fn start(lookup: &MemoryLookup, name: &str) -> TNode {
     .await
     .unwrap();
     let id = node.identity().id;
-    TNode { node, id, dl }
+    TNode { node, id, dl, root }
 }
 
 fn state(n: &Node) -> Value {
@@ -1133,4 +1139,131 @@ async fn raw_endpoint(lookup: &MemoryLookup) -> iroh::Endpoint {
     }
     lookup.add_endpoint_info(addr);
     ep
+}
+
+/// A tester answers a room build (verdict, text, a log as attachment), changes the answer after a
+/// retest, and the owner still sees all of it after a restart.
+#[tokio::test(flavor = "multi_thread", worker_threads = 8)]
+async fn tester_answers_build_and_history_survives_restart() {
+    let lookup = MemoryLookup::new();
+    let host = start(&lookup, "host").await;
+    let m = start(&lookup, "tester").await;
+    let _a = auto_accept(&host.node);
+    let _b = auto_accept(&m.node);
+    befriend(&host, &m).await;
+    let room = host.node.create_room("QA", 5).unwrap();
+    host.node.invite_to_room(&room, vec![m.id.clone()]).unwrap();
+    wait_for("joined", 30, || member_status(&host.node, &room, &m.id) == "joined").await;
+
+    let src = tmp("src");
+    let build = write_file(&src, "game.bin", 400_000, 4);
+    let tid = host
+        .node
+        .send_to_many(vec![m.id.clone()], vec![s(&build)], Some(room.clone()))
+        .unwrap()[0]
+        .clone();
+    wait_for("build delivered", 60, || {
+        transfer(&host.node, &tid)["state"] == "done" && transfer(&m.node, &tid)["state"] == "done"
+    })
+    .await;
+
+    // Only the recipient of a build can answer it.
+    assert!(host.node.send_feedback(&tid, Verdict::Pass, "я сам", vec![]).is_err());
+    assert!(m.node.send_feedback(&tid, Verdict::Note, "  ", vec![]).is_err());
+
+    let log = write_file(&tmp("logs"), "crash.log", 20_000, 7);
+    let delivered = m
+        .node
+        .send_feedback(&tid, Verdict::Fail, "падает на старте", vec![s(&log)])
+        .unwrap();
+    assert!(delivered);
+    wait_for("owner sees the answer", 20, || {
+        let f = &transfer(&host.node, &tid)["feedback"];
+        f["verdict"] == "fail" && f["text"] == "падает на старте"
+    })
+    .await;
+    wait_for("attachment arrives", 30, || {
+        state(&host.node)["transfers"].as_array().unwrap().iter().any(|t| {
+            t["replyTo"] == tid.as_str() && t["state"] == "done" && t["room"] == room.as_str()
+        })
+    })
+    .await;
+    assert_eq!(read(&host.dl.join("crash.log")), read(&log));
+
+    // Retest: the new answer replaces the old one.
+    m.node
+        .send_feedback(&tid, Verdict::Pass, "после ретеста всё ок", vec![])
+        .unwrap();
+    wait_for("updated answer", 20, || {
+        transfer(&host.node, &tid)["feedback"]["verdict"] == "pass"
+    })
+    .await;
+
+    // Restart the owner: the hand-out, its answer and the attachment are still there.
+    let root = host.root.clone();
+    host.node.shutdown().await;
+    drop(host);
+    let host = start_at(&lookup, "host", root).await;
+    let t = transfer(&host.node, &tid);
+    assert_eq!(t["state"], "done", "{t}");
+    assert_eq!(t["room"], room.as_str());
+    assert_eq!(t["feedback"]["text"], "после ретеста всё ок");
+    assert!(
+        state(&host.node)["transfers"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|t| t["replyTo"] == tid.as_str())
+    );
+    // "Clear" empties the history for good.
+    host.node.clear_finished();
+    let root = host.root.clone();
+    host.node.shutdown().await;
+    drop(host);
+    let host = start_at(&lookup, "host", root).await;
+    assert!(transfer(&host.node, &tid).is_null());
+}
+
+/// The answer is written while the sender is offline and delivered on the next connection.
+#[tokio::test(flavor = "multi_thread", worker_threads = 8)]
+async fn answer_waits_for_sender_to_come_online() {
+    let lookup = MemoryLookup::new();
+    let host = start(&lookup, "sender").await;
+    let m = start(&lookup, "tester").await;
+    let _a = auto_accept(&host.node);
+    let _b = auto_accept(&m.node);
+    connect(&host, &m).await;
+    let file = write_file(&tmp("src"), "tool.bin", 100_000, 5);
+    let tid = host.node.send_paths(&m.id, vec![s(&file)]).unwrap();
+    wait_for("delivered", 30, || {
+        transfer(&host.node, &tid)["state"] == "done" && transfer(&m.node, &tid)["state"] == "done"
+    })
+    .await;
+    host.node.disconnect(&m.id);
+    wait_for("apart", 20, || {
+        peer_state(&host.node, &m.id) == "disconnected"
+            && peer_state(&m.node, &host.id) == "disconnected"
+    })
+    .await;
+
+    // Attachments need the sender online; the failed attempt must not touch the answer.
+    assert!(
+        m.node
+            .send_feedback(&tid, Verdict::Fail, "x", vec![s(&file)])
+            .is_err()
+    );
+    assert!(transfer(&m.node, &tid)["feedback"].is_null());
+    let delivered = m
+        .node
+        .send_feedback(&tid, Verdict::Note, "иконка размыта", vec![])
+        .unwrap();
+    assert!(!delivered);
+    assert_eq!(transfer(&m.node, &tid)["feedback"]["delivered"], false);
+
+    m.node.connect(&host.id).unwrap();
+    wait_for("answer delivered", 30, || {
+        transfer(&host.node, &tid)["feedback"]["text"] == "иконка размыта"
+            && transfer(&m.node, &tid)["feedback"]["delivered"] == true
+    })
+    .await;
 }

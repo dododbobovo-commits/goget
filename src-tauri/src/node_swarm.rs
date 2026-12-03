@@ -36,6 +36,9 @@ const MAX_CANDIDATES: usize = 64;
 /// Peers the owner hands out per announcement.
 const ANNOUNCE_PEERS: usize = 40;
 const BUSY_BACKOFF: Duration = Duration::from_secs(2);
+/// Endgame (as in BitTorrent): once every missing piece is requested, a piece still not here
+/// after this long is asked from a second member too; whichever copy comes first wins.
+const ENDGAME_AFTER: Duration = Duration::from_secs(2);
 const LINK_HANDSHAKE: Duration = Duration::from_secs(20);
 const SEND_CHUNK: usize = 64 * 1024;
 
@@ -71,6 +74,10 @@ pub(super) struct Swarm {
     joined: Vec<String>,
     links: HashMap<String, Link>,
     requested: HashMap<usize, (String, Instant)>,
+    /// Endgame duplicates: second request for a piece, from another member.
+    endgame: HashMap<usize, (String, Instant)>,
+    /// Losing copies of endgame pieces that may still arrive (discarded unread).
+    stale: HashSet<(usize, String)>,
     ticket: Option<String>,
     candidates: Vec<String>,
     dialing: HashSet<String>,
@@ -111,6 +118,14 @@ impl Swarm {
 
     fn unrequest_from(&mut self, peer: &str) {
         self.requested.retain(|_, (p, _)| p != peer);
+        self.endgame.retain(|_, (p, _)| p != peer);
+        self.stale.retain(|(_, p)| p != peer);
+    }
+
+    /// `peer` was asked for `piece` (first request or endgame duplicate).
+    fn asked(&self, piece: usize, peer: &str) -> bool {
+        self.requested.get(&piece).is_some_and(|(p, _)| p == peer)
+            || self.endgame.get(&piece).is_some_and(|(p, _)| p == peer)
     }
 }
 
@@ -174,6 +189,8 @@ pub(super) fn host(node: &Shared, meta: &SwarmMeta, files: &[ManifestFile], sour
             joined: Vec::new(),
             links: HashMap::new(),
             requested: HashMap::new(),
+            endgame: HashMap::new(),
+            stale: HashSet::new(),
             ticket: None,
             candidates: Vec::new(),
             dialing: HashSet::new(),
@@ -344,6 +361,8 @@ pub(super) fn join(
         joined: Vec::new(),
         links: HashMap::new(),
         requested: HashMap::new(),
+        endgame: HashMap::new(),
+        stale: HashSet::new(),
         ticket: None,
         candidates: Vec::new(),
         dialing: HashSet::new(),
@@ -420,6 +439,19 @@ fn schedule(node: &Shared, sid: &str) {
             l.busy_until = now + BUSY_BACKOFF;
         }
     }
+    let expired: Vec<(usize, String)> = s
+        .endgame
+        .iter()
+        .filter(|(_, (_, at))| now.duration_since(*at) > sw::REQUEST_TIMEOUT)
+        .map(|(i, (p, _))| (*i, p.clone()))
+        .collect();
+    for (i, p) in expired {
+        s.endgame.remove(&i);
+        if let Some(l) = s.links.get_mut(&p) {
+            l.inflight = l.inflight.saturating_sub(1);
+            l.busy_until = now + BUSY_BACKOFF;
+        }
+    }
     let budget = sw::INFLIGHT_TOTAL.saturating_sub(s.requested.len());
     let picks = {
         let mut infos: Vec<LinkInfo<'_>> = s
@@ -444,8 +476,16 @@ fn schedule(node: &Shared, sid: &str) {
             })
             .collect();
         let requested = &s.requested;
-        sw::pick(&s.have, &|i| requested.contains_key(&i), &mut infos, budget)
+        let endgame = &s.endgame;
+        sw::pick(
+            &s.have,
+            &|i| requested.contains_key(&i) || endgame.contains_key(&i),
+            &mut infos,
+            budget,
+        )
     };
+    let endgame_on = picks.is_empty()
+        && s.have.len() - s.have.count() <= s.requested.len() + s.endgame.len();
     for (piece, key) in picks {
         if let Some(l) = s.links.get_mut(&key)
             && l.tx
@@ -457,6 +497,46 @@ fn schedule(node: &Shared, sid: &str) {
         {
             l.inflight += 1;
             s.requested.insert(piece, (key, now));
+        }
+    }
+    if endgame_on {
+        let slow: Vec<(usize, String)> = s
+            .requested
+            .iter()
+            .filter(|(i, (_, at))| {
+                now.duration_since(*at) > ENDGAME_AFTER && !s.endgame.contains_key(i)
+            })
+            .map(|(i, (p, _))| (*i, p.clone()))
+            .collect();
+        for (piece, first) in slow {
+            let second = s
+                .links
+                .iter()
+                .filter(|(k, l)| {
+                    **k != first
+                        && l.have.get(piece)
+                        && l.busy_until <= now
+                        && l.inflight
+                            < if l.is_owner {
+                                sw::INFLIGHT_FROM_OWNER
+                            } else {
+                                sw::INFLIGHT_PER_LINK
+                            }
+                })
+                .min_by_key(|(_, l)| (l.is_owner, l.inflight))
+                .map(|(k, _)| k.clone());
+            let Some(key) = second else { continue };
+            if let Some(l) = s.links.get_mut(&key)
+                && l.tx
+                    .send(Msg::Request {
+                        swarm: sid.to_string(),
+                        piece: piece as u32,
+                    })
+                    .is_ok()
+            {
+                l.inflight += 1;
+                s.endgame.insert(piece, (key, now));
+            }
         }
     }
 }
@@ -777,8 +857,12 @@ fn handle(node: &Shared, peer: &str, msg: Msg, via_session: bool) -> Result<()> 
                     return Ok(());
                 };
                 let piece = piece as usize;
-                if s.requested.get(&piece).is_some_and(|(p, _)| p == peer) {
-                    s.requested.remove(&piece);
+                if s.asked(piece, peer) {
+                    if s.requested.get(&piece).is_some_and(|(p, _)| p == peer) {
+                        s.requested.remove(&piece);
+                    } else {
+                        s.endgame.remove(&piece);
+                    }
                     if let Some(l) = s.links.get_mut(peer) {
                         l.inflight = l.inflight.saturating_sub(1);
                         l.busy_until = Instant::now() + BUSY_BACKOFF;
@@ -908,9 +992,15 @@ pub(super) async fn receive_piece(
 ) -> Result<()> {
     let piece = piece as usize;
     let (len, expect, paths, layout, ps) = {
-        let inner = node.lock();
-        let s = inner.swarms.get(sid).context("неизвестная раздача")?;
-        if !s.downloading() || s.requested.get(&piece).is_none_or(|(p, _)| p != peer) {
+        let mut inner = node.lock();
+        let s = inner.swarms.get_mut(sid).context("неизвестная раздача")?;
+        // A losing endgame copy: the piece already came from someone else.
+        if s.stale.remove(&(piece, peer.to_string())) {
+            drop(inner);
+            let _ = stream.stop(0u32.into());
+            return Ok(());
+        }
+        if !s.downloading() || !s.asked(piece, peer) {
             bail!("кусок {piece} не запрашивался у этого участника");
         }
         (
@@ -947,8 +1037,28 @@ pub(super) async fn receive_piece(
         let Some(s) = inner.swarms.get_mut(sid) else {
             return Ok(());
         };
-        if s.requested.get(&piece).is_some_and(|(p, _)| p == peer) {
+        if res.is_ok() && s.have.get(piece) {
+            // Both endgame copies were in flight; the other one won and already freed our slot.
+            s.stale.remove(&(piece, peer.to_string()));
+            return Ok(());
+        }
+        if res.is_ok() {
+            // The other copy (endgame) is no longer needed: free its slot now, drop it on arrival.
+            for e in [s.requested.remove(&piece), s.endgame.remove(&piece)]
+                .into_iter()
+                .flatten()
+            {
+                if e.0 != peer {
+                    if let Some(l) = s.links.get_mut(&e.0) {
+                        l.inflight = l.inflight.saturating_sub(1);
+                    }
+                    s.stale.insert((piece, e.0));
+                }
+            }
+        } else if s.requested.get(&piece).is_some_and(|(p, _)| p == peer) {
             s.requested.remove(&piece);
+        } else if s.endgame.get(&piece).is_some_and(|(p, _)| p == peer) {
+            s.endgame.remove(&piece);
         }
         if let Some(l) = s.links.get_mut(peer) {
             l.inflight = l.inflight.saturating_sub(1);

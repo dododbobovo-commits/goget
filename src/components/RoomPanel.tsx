@@ -3,7 +3,8 @@ import { ArrowLeft, FilePlus, FolderPlus, Radio, Send, Users, X, File as FileIco
 import { AppState, OwnedRoom, JoinedRoom, TransferView, MemberStatus, api, peerLabel, shortId, formatBytes, FINISHED } from "../api";
 import { pickFiles, pickFolder, canPickFolder } from "../pick";
 import { Avatar, Badge, Button, Checkbox, IconButton, Modal, ProgressBar, StatusDot, useAction } from "./ui";
-import { TransferRow } from "./TransferRow";
+import { TransferRow, attachmentsOf, plural } from "./TransferRow";
+import { verdictInfo } from "./Feedback";
 import { InvitePicker } from "./InvitePicker";
 
 const statusText: Record<MemberStatus, string> = { invited: "приглашён", joined: "в комнате", declined: "отклонил" };
@@ -50,6 +51,7 @@ export function RoomPanel({
     setPicked(n);
   };
 
+  const attach = useMemo(() => attachmentsOf(state.transfers), [state.transfers]);
   const batches = useMemo(
     () => groupBatches(state.transfers.filter((t) => t.outgoing && t.room === room.id)),
     [state.transfers, room.id],
@@ -232,9 +234,9 @@ export function RoomPanel({
             {batches.length === 0 && <div className="pt-8 text-center text-xs text-mute">В этой комнате сборки ещё не выдавались</div>}
             {batches.map((b) =>
               b.items.length === 1 ? (
-                <TransferRow key={b.key} t={b.items[0]} peerName={nameOf(b.items[0].peerId)} />
+                <TransferRow key={b.key} t={b.items[0]} peerName={nameOf(b.items[0].peerId)} attachments={attach.get(b.items[0].id)} />
               ) : (
-                <BatchCard key={b.key} items={b.items} peerName={nameOf} />
+                <BatchCard key={b.key} items={b.items} peerName={nameOf} attach={attach} />
               ),
             )}
           </div>
@@ -413,7 +415,8 @@ export function CreateRoomModal({ state, onClose, onCreated }: { state: AppState
 export function JoinedRoomPanel({ state, room, onBack }: { state: AppState; room: JoinedRoom; onBack?: () => void }) {
   const [, act] = useAction();
   const owner = state.peers.find((p) => p.id === room.owner);
-  const received = state.transfers.filter((t) => !t.outgoing && t.room === room.id).sort((a, b) => b.createdAt - a.createdAt);
+  const received = state.transfers.filter((t) => !t.outgoing && !t.replyTo && t.room === room.id).sort((a, b) => b.createdAt - a.createdAt);
+  const attach = attachmentsOf(state.transfers);
   return (
     <div className="flex min-w-0 flex-1 flex-col bg-bg">
       <header className="flex h-12 shrink-0 items-center gap-2 border-b border-line bg-panel px-3 max-sm:h-14">
@@ -445,16 +448,31 @@ export function JoinedRoomPanel({ state, room, onBack }: { state: AppState; room
         {received.length === 0 && (
           <div className="pt-10 text-center text-xs text-mute">Владелец ещё не выдал сборок в этой комнате</div>
         )}
+        {received.length > 0 && (
+          <div className="pb-1 text-[11px] text-mute">Проверьте сборку и нажмите «Ответить» — владелец увидит результат у себя.</div>
+        )}
         {received.map((t) => (
-          <TransferRow key={t.id} t={t} />
+          <TransferRow key={t.id} t={t} attachments={attach.get(t.id)} />
         ))}
       </div>
     </div>
   );
 }
 
-function BatchCard({ items, peerName }: { items: TransferView[]; peerName: (id: string) => string }) {
+function BatchCard({ items, peerName, attach }: { items: TransferView[]; peerName: (id: string) => string; attach: Map<string, TransferView[]> }) {
   const [open, setOpen] = useState(false);
+  const [filter, setFilter] = useState<"all" | "fail" | "pass" | "none">("all");
+  const count = (v: string) => items.filter((t) => t.feedback?.verdict === v).length;
+  const pass = count("pass");
+  const fail = count("fail");
+  const notes = count("note");
+  const silent = items.filter((t) => t.state === "done" && !t.feedback).length;
+  const waitingFiles = items.reduce((n, t) => n + (attach.get(t.id) ?? []).filter((a) => a.state === "incoming").length, 0);
+  // Problems first: that is what the owner has to act on.
+  const rank = (t: TransferView) => (t.feedback?.verdict === "fail" ? 0 : t.feedback?.verdict === "note" ? 1 : !t.feedback ? 2 : 3);
+  const shown = items
+    .filter((t) => filter === "all" || (filter === "none" ? t.state === "done" && !t.feedback : t.feedback?.verdict === filter))
+    .sort((a, b) => rank(a) - rank(b));
   const done = items.filter((t) => t.state === "done").length;
   const failed = items.filter((t) => ["failed", "declined", "cancelled"].includes(t.state)).length;
   const total = items.reduce((s, t) => s + t.total, 0);
@@ -477,6 +495,11 @@ function BatchCard({ items, peerName }: { items: TransferView[]; peerName: (id: 
               {done}/{items.length} получили
             </Badge>
             {failed > 0 && <Badge tone="bad">{failed} не получили</Badge>}
+            {pass > 0 && <Badge tone="ok">✓ {pass}</Badge>}
+            {fail > 0 && <Badge tone="bad">✗ {fail}</Badge>}
+            {notes > 0 && <Badge tone="accent">💬 {notes}</Badge>}
+            {silent > 0 && <span title="Получили, но ещё не ответили">{plural(silent, "без ответа", "без ответа", "без ответа")}</span>}
+            {waitingFiles > 0 && <Badge tone="warn">{plural(waitingFiles, "вложение ждёт", "вложения ждут", "вложений ждут")}</Badge>}
             {swarm && (
               <span title="Участники получают куски сборки и друг от друга; первым в очереди достаётся больше вашей скорости">
                 <Badge tone="accent">
@@ -493,8 +516,30 @@ function BatchCard({ items, peerName }: { items: TransferView[]; peerName: (id: 
       </div>
       {open && (
         <div className="space-y-1.5 border-t border-line p-2">
-          {items.map((t) => (
-            <TransferRow key={t.id} t={t} peerName={peerName(t.peerId)} />
+          {pass + fail + notes > 0 && (
+            <div className="flex flex-wrap gap-1 pb-1" role="tablist" aria-label="Фильтр по ответам">
+              {(
+                [
+                  ["all", `Все · ${items.length}`],
+                  ["fail", `${verdictInfo.fail.label} · ${fail}`],
+                  ["pass", `${verdictInfo.pass.label} · ${pass}`],
+                  ["none", `Без ответа · ${silent}`],
+                ] as const
+              ).map(([k, label]) => (
+                <button
+                  key={k}
+                  role="tab"
+                  aria-selected={filter === k}
+                  onClick={() => setFilter(k)}
+                  className={`h-6 cursor-pointer rounded px-2 text-[11px] ${filter === k ? "bg-accent/15 text-accent-text" : "text-mute hover:bg-hover"}`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          )}
+          {shown.map((t) => (
+            <TransferRow key={t.id} t={t} peerName={peerName(t.peerId)} attachments={attach.get(t.id)} />
           ))}
         </div>
       )}

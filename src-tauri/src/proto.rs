@@ -61,6 +61,16 @@ pub enum Msg {
         /// Room the build is handed out in (display grouping only).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         room: Option<String>,
+        /// Attachments to a [`Msg::Feedback`]: id of the build (our incoming transfer) they answer.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reply_to: Option<String>,
+    },
+    /// Recipient → sender: the answer to a build (test results). `id` = the sender's transfer id.
+    /// May be sent again later (e.g. after a retest); the last one wins.
+    Feedback {
+        id: String,
+        verdict: Verdict,
+        text: String,
     },
     /// Receiver accepts; `offsets[i]` = bytes of file `i` already on disk (resume support).
     /// `swarm`: the receiver downloads piece by piece through the swarm protocol instead of one
@@ -143,6 +153,20 @@ pub enum Msg {
     #[serde(other)]
     Unknown,
 }
+
+/// Verdict of a tester about a build.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum Verdict {
+    /// Works.
+    Pass,
+    /// Has problems.
+    Fail,
+    /// Just a comment.
+    Note,
+}
+
+pub const MAX_FEEDBACK_LEN: usize = 8000;
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]

@@ -282,6 +282,56 @@ pub fn mark_from_internet(path: &Path) {
     }
 }
 
+/// Free bytes on the volume holding `dir` (None if the OS does not tell).
+#[cfg(windows)]
+pub fn free_space(dir: &Path) -> Option<u64> {
+    use std::os::windows::ffi::OsStrExt;
+    let wide: Vec<u16> = dir.as_os_str().encode_wide().chain(Some(0)).collect();
+    let mut free = 0u64;
+    // SAFETY: `wide` is a NUL-terminated UTF-16 path; the out pointers are valid or null.
+    let ok = unsafe {
+        windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceExW(
+            wide.as_ptr(),
+            &mut free,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+        )
+    };
+    (ok != 0).then_some(free)
+}
+
+#[cfg(unix)]
+pub fn free_space(dir: &Path) -> Option<u64> {
+    use std::os::unix::ffi::OsStrExt;
+    let c = std::ffi::CString::new(dir.as_os_str().as_bytes()).ok()?;
+    let mut st: libc::statvfs = unsafe { std::mem::zeroed() };
+    // SAFETY: `c` is a valid C string and `st` a valid out buffer.
+    let r = unsafe { libc::statvfs(c.as_ptr(), &mut st) };
+    (r == 0).then(|| st.f_bavail as u64 * st.f_frsize as u64)
+}
+
+#[cfg(not(any(windows, unix)))]
+pub fn free_space(_dir: &Path) -> Option<u64> {
+    None
+}
+
+/// Fails with a clear message when `need` more bytes do not fit into `dir` (plus a safety margin).
+pub fn ensure_space(dir: &Path, need: u64) -> Result<()> {
+    const MARGIN: u64 = 64 * 1024 * 1024;
+    let _ = std::fs::create_dir_all(dir);
+    if let Some(free) = free_space(dir)
+        && free < need.saturating_add(MARGIN)
+    {
+        let gb = |b: u64| b as f64 / (1024.0 * 1024.0 * 1024.0);
+        bail!(
+            "не хватает места на диске: нужно {:.2} ГБ, свободно {:.2} ГБ",
+            gb(need),
+            gb(free)
+        );
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

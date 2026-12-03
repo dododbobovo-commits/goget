@@ -29,6 +29,7 @@ async fn start(name: &str) -> (Arc<Node>, PathBuf) {
             name: name.into(),
             download_dir: dl.to_string_lossy().into(),
             relay_url: String::new(),
+            relay_only: false,
         },
     )
     .unwrap();

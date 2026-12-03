@@ -41,6 +41,10 @@ pub struct Settings {
     /// Empty = default public relays.
     #[serde(default)]
     pub relay_url: String,
+    /// Never connect directly: traffic always goes through the relay, so peers do not learn
+    /// our IP address. Slower; applied on restart.
+    #[serde(default)]
+    pub relay_only: bool,
 }
 
 impl Settings {
@@ -62,6 +66,7 @@ impl Settings {
             name: user,
             download_dir: dl.to_string_lossy().into_owned(),
             relay_url: String::new(),
+            relay_only: false,
         }
     }
 }

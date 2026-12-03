@@ -21,7 +21,7 @@ use anyhow::{Context, Result, anyhow, bail};
 use iroh::address_lookup::MemoryLookup;
 use iroh::endpoint::{Connection, RecvStream, SendStream};
 use iroh::{Endpoint, EndpointId, SecretKey};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
 use tokio::sync::{Notify, Semaphore, mpsc, oneshot};
 use tracing::{info, warn};
@@ -30,7 +30,7 @@ use crate::files;
 use crate::net;
 use crate::proto::{
     self, DataHeader, Intent, InviteInfo, MAX_CHAT_LEN, MAX_NAME_LEN, Manifest, ManifestFile, Msg,
-    PROTOCOL_VERSION, SwarmMeta,
+    PROTOCOL_VERSION, SwarmMeta, Verdict,
 };
 use crate::sas;
 use crate::store::{self, Contact, Contacts, JoinedRoom, MemberStatus, OwnedRoom, Rooms, Settings};
@@ -152,6 +152,45 @@ struct TransferView {
     swarm_links: Option<usize>,
     /// Swarm downloads: bytes that came from other members instead of the owner.
     from_peers: Option<u64>,
+    /// Answer to this build (test results): received (outgoing) or given by us (incoming).
+    feedback: Option<FeedbackRec>,
+    /// Attachments to an answer: id of the build they answer.
+    reply_to: Option<String>,
+}
+
+/// A tester's answer to a build.
+#[derive(Serialize, Deserialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct FeedbackRec {
+    verdict: Verdict,
+    text: String,
+    ts: i64,
+    /// Our own answer reached the session (false = waits for the next connection).
+    #[serde(default)]
+    delivered: bool,
+}
+
+/// Finished transfer kept across restarts (`history.json`).
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct HistoryRec {
+    id: String,
+    peer: String,
+    outgoing: bool,
+    name: String,
+    file_count: usize,
+    total: u64,
+    state: TState,
+    error: Option<String>,
+    manifest_hash: Option<String>,
+    saved_path: Option<String>,
+    created_at: i64,
+    batch: Option<String>,
+    room: Option<String>,
+    #[serde(default)]
+    reply_to: Option<String>,
+    #[serde(default)]
+    feedback: Option<FeedbackRec>,
 }
 
 #[derive(Serialize, Clone)]
@@ -239,7 +278,7 @@ struct Peer {
     epoch: u64,
 }
 
-#[derive(Serialize, Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug)]
 #[serde(rename_all = "snake_case")]
 enum TState {
     Preparing,
@@ -292,6 +331,10 @@ struct Transfer {
     swarm_meta: Option<SwarmMeta>,
     /// Swarm this transfer belongs to (set once it runs through the swarm protocol).
     swarm: Option<String>,
+    feedback: Option<FeedbackRec>,
+    reply_to: Option<String>,
+    /// File count of a transfer restored from history (its file list is not kept).
+    restored_files: usize,
     cancel: Arc<AtomicBool>,
     // speed estimation
     speed: f64,
@@ -311,6 +354,8 @@ struct Inner {
     preaccepted: HashSet<String>,
     /// Swarm hand-outs we serve or download, by swarm id.
     swarms: HashMap<String, Swarm>,
+    /// Fingerprint of what `history.json` holds, to save only on change.
+    history_fp: u64,
 }
 
 impl Inner {
@@ -432,13 +477,14 @@ impl Node {
         let contacts: Contacts =
             store::load_json(&data_dir.join("contacts.json")).unwrap_or_default();
         let rooms: Rooms = store::load_json(&data_dir.join("rooms.json")).unwrap_or_default();
+        let transfers = load_history(&data_dir);
         let (secret, key_store) = store::load_or_create_identity(&data_dir, cfg.use_keyring)?;
         info!(key_store, "identity loaded");
 
         let local = cfg.local.is_some();
         let endpoint = match cfg.local {
             Some(lookup) => net::bind_local(secret.clone(), lookup).await?,
-            None => net::bind(secret.clone(), &settings.relay_url).await?,
+            None => net::bind(secret.clone(), &settings.relay_url, settings.relay_only).await?,
         };
         let my_id = endpoint.id();
         info!(%my_id, "endpoint bound");
@@ -460,12 +506,13 @@ impl Node {
                 settings,
                 contacts,
                 peers,
-                transfers: HashMap::new(),
+                transfers,
                 home_relay: None,
                 rooms,
                 invites: HashMap::new(),
                 preaccepted: HashSet::new(),
                 swarms: HashMap::new(),
+                history_fp: 0,
             }),
             dirty: Notify::new(),
             first_run: AtomicBool::new(first_run),
@@ -595,7 +642,11 @@ impl Node {
                 peer_id: t.peer.clone(),
                 outgoing: t.outgoing,
                 name: t.name.clone(),
-                file_count: t.files.len(),
+                file_count: if t.files.is_empty() {
+                    t.restored_files
+                } else {
+                    t.files.len()
+                },
                 total: t.total,
                 transferred: t.transferred,
                 bytes_per_sec: t.speed,
@@ -617,6 +668,8 @@ impl Node {
                     .as_ref()
                     .and_then(|s| inner.swarms.get(s))
                     .and_then(|s| s.bytes_from_members()),
+                feedback: t.feedback.clone(),
+                reply_to: t.reply_to.clone(),
             })
             .collect();
         let rooms = inner
@@ -1385,6 +1438,16 @@ impl Node {
         paths: Vec<String>,
         room: Option<String>,
     ) -> Result<Vec<String>> {
+        self.send_inner(peers, paths, room, None)
+    }
+
+    fn send_inner(
+        self: &Arc<Self>,
+        peers: Vec<String>,
+        paths: Vec<String>,
+        room: Option<String>,
+        reply_to: Option<String>,
+    ) -> Result<Vec<String>> {
         let mut peers = peers;
         peers.sort();
         peers.dedup();
@@ -1424,6 +1487,7 @@ impl Node {
                     Transfer::new(id.clone(), p.clone(), true, name.clone(), TState::Preparing);
                 t.batch = batch.clone();
                 t.room = room.clone();
+                t.reply_to = reply_to.clone();
                 inner.transfers.insert(id.clone(), t);
                 ids.push(id);
             }
@@ -1493,6 +1557,14 @@ impl Node {
             if clash {
                 bail!("точно такая же передача от этого собеседника уже идёт");
             }
+            // Bytes already in the staging folder (resume) do not need space again.
+            let on_disk: u64 = files
+                .iter()
+                .filter_map(|f| files::safe_relative(&f.path).ok())
+                .filter_map(|p| std::fs::metadata(staging.join(p)).ok())
+                .map(|m| m.len())
+                .sum();
+            files::ensure_space(&dl, t.total.saturating_sub(on_disk))?;
             let t = inner.transfers.get_mut(tid).unwrap();
             t.state = TState::Active;
             t.staging = Some(staging.clone());
@@ -1558,7 +1630,158 @@ impl Node {
     }
 
     pub fn clear_finished(&self) {
-        self.lock().transfers.retain(|_, t| !t.state.finished());
+        let mut inner = self.lock();
+        inner.transfers.retain(|_, t| !t.state.finished());
+        self.save_history(&mut inner);
+        drop(inner);
+        self.changed();
+    }
+
+    /// Write finished transfers to `history.json` if anything changed since the last save.
+    fn save_history(&self, inner: &mut Inner) {
+        let fp = history_fingerprint(inner);
+        if fp == inner.history_fp {
+            return;
+        }
+        inner.history_fp = fp;
+        let mut recs: Vec<HistoryRec> = inner
+            .transfers
+            .values()
+            .filter(|t| t.state.finished())
+            .map(|t| HistoryRec {
+                id: t.id.clone(),
+                peer: t.peer.clone(),
+                outgoing: t.outgoing,
+                name: t.name.clone(),
+                file_count: if t.files.is_empty() {
+                    t.restored_files
+                } else {
+                    t.files.len()
+                },
+                total: t.total,
+                state: t.state,
+                error: t.error.clone(),
+                manifest_hash: t.manifest_hash.clone(),
+                saved_path: t.saved_path.clone(),
+                created_at: t.created_at,
+                batch: t.batch.clone(),
+                room: t.room.clone(),
+                reply_to: t.reply_to.clone(),
+                feedback: t.feedback.clone(),
+            })
+            .collect();
+        recs.sort_by_key(|r| std::cmp::Reverse(r.created_at));
+        recs.truncate(MAX_HISTORY);
+        if let Err(e) = store::save_json(&self.data_dir.join("history.json"), &recs) {
+            warn!("history save failed: {e:#}");
+        }
+    }
+
+    // -----------------------------------------------------------------------------------------
+    // Answers to builds (test results)
+    // -----------------------------------------------------------------------------------------
+
+    /// Answer a received build: verdict, text and optional attachments (logs, screenshots).
+    /// Without a connection the answer is kept and delivered on the next one; attachments need
+    /// the sender online.
+    pub fn send_feedback(
+        self: &Arc<Self>,
+        tid: &str,
+        verdict: Verdict,
+        text: &str,
+        paths: Vec<String>,
+    ) -> Result<bool> {
+        let text = proto::sanitize_text(text, proto::MAX_FEEDBACK_LEN);
+        let peer = {
+            let mut inner = self.lock();
+            let t = inner.transfers.get_mut(tid).context("передача не найдена")?;
+            if t.outgoing || t.state != TState::Done {
+                bail!("ответить можно только на полученную сборку");
+            }
+            if text.is_empty() && paths.is_empty() && verdict == Verdict::Note {
+                bail!("ответ пустой");
+            }
+            let peer = t.peer.clone();
+            let online = inner
+                .peers
+                .get(&peer)
+                .is_some_and(|p| p.state == PState::Connected);
+            if !paths.is_empty() && !online {
+                bail!("отправитель не в сети — вложения можно передать, когда он подключится");
+            }
+            if let Some(t) = inner.transfers.get_mut(tid) {
+                t.feedback = Some(FeedbackRec {
+                    verdict,
+                    text: text.clone(),
+                    ts: now_ms(),
+                    delivered: false,
+                });
+            }
+            self.save_history(&mut inner);
+            peer
+        };
+        self.flush_feedback(&peer);
+        if !paths.is_empty() {
+            self.send_inner(vec![peer.clone()], paths, None, Some(tid.to_string()))?;
+        }
+        self.changed();
+        Ok(self
+            .lock()
+            .transfers
+            .get(tid)
+            .and_then(|t| t.feedback.as_ref())
+            .is_some_and(|f| f.delivered))
+    }
+
+    /// Send every answer to `peer` that did not reach it yet.
+    fn flush_feedback(&self, peer: &str) {
+        let mut inner = self.lock();
+        let pending: Vec<(String, Verdict, String)> = inner
+            .transfers
+            .values()
+            .filter(|t| !t.outgoing && t.peer == peer)
+            .filter_map(|t| {
+                t.feedback
+                    .as_ref()
+                    .filter(|f| !f.delivered)
+                    .map(|f| (t.id.clone(), f.verdict, f.text.clone()))
+            })
+            .collect();
+        let mut any = false;
+        for (id, verdict, text) in pending {
+            if inner.send_to(peer, Msg::Feedback {
+                id: id.clone(),
+                verdict,
+                text,
+            }) && let Some(f) = inner.transfers.get_mut(&id).and_then(|t| t.feedback.as_mut())
+            {
+                f.delivered = true;
+                any = true;
+            }
+        }
+        if any {
+            self.save_history(&mut inner);
+            drop(inner);
+            self.changed();
+        }
+    }
+
+    fn on_feedback(&self, peer: &str, id: &str, verdict: Verdict, text: &str) {
+        let mut inner = self.lock();
+        let Some(t) = inner.transfers.get_mut(id) else {
+            return;
+        };
+        if !t.outgoing || t.peer != peer {
+            return;
+        }
+        t.feedback = Some(FeedbackRec {
+            verdict,
+            text: proto::sanitize_text(text, proto::MAX_FEEDBACK_LEN),
+            ts: now_ms(),
+            delivered: true,
+        });
+        self.save_history(&mut inner);
+        drop(inner);
         self.changed();
     }
 
@@ -1659,7 +1882,9 @@ impl Node {
                 manifest,
                 signature,
                 room,
-            } => self.on_offer(peer, manifest, signature, room)?,
+                reply_to,
+            } => self.on_offer(peer, manifest, signature, room, reply_to)?,
+            Msg::Feedback { id, verdict, text } => self.on_feedback(peer, &id, verdict, &text),
             Msg::Accept { id, offsets, swarm } => {
                 let ok = {
                     let mut inner = self.lock();
@@ -1781,6 +2006,7 @@ impl Node {
         manifest_raw: String,
         signature: String,
         room: Option<String>,
+        reply_to: Option<String>,
     ) -> Result<()> {
         let peer_id: EndpointId = peer.parse()?;
         let sig_ok = verify_signature(&peer_id, &manifest_raw, &signature);
@@ -1806,6 +2032,17 @@ impl Node {
                 .iter()
                 .any(|j| j.id == *r && j.owner == peer)
         });
+        // Attachments to an answer: only for a build we sent to this very peer.
+        if let Some(parent) = reply_to {
+            let inner = self.lock();
+            if let Some(b) = inner.transfers.get(&parent)
+                && b.outgoing
+                && b.peer == peer
+            {
+                t.reply_to = Some(parent);
+                t.room = b.room.clone();
+            }
+        }
 
         let pending_from_peer = {
             let inner = self.lock();
@@ -1917,11 +2154,76 @@ impl Transfer {
             receiving: false,
             swarm_meta: None,
             swarm: None,
+            feedback: None,
+            reply_to: None,
+            restored_files: 0,
             cancel: Arc::new(AtomicBool::new(false)),
             speed: 0.0,
             last_sample: (Instant::now(), 0),
         }
     }
+}
+
+const MAX_HISTORY: usize = 500;
+
+fn history_fingerprint(inner: &Inner) -> u64 {
+    let mut h = blake3::Hasher::new();
+    let mut ids: Vec<(&String, TState, i64)> = inner
+        .transfers
+        .values()
+        .filter(|t| t.state.finished())
+        .map(|t| {
+            (
+                &t.id,
+                t.state,
+                t.feedback.as_ref().map(|f| f.ts + f.delivered as i64).unwrap_or(0),
+            )
+        })
+        .collect();
+    ids.sort_by(|a, b| a.0.cmp(b.0));
+    for (id, st, fb) in ids {
+        h.update(id.as_bytes());
+        h.update(st.as_str_hist().as_bytes());
+        h.update(&fb.to_le_bytes());
+    }
+    // 0 is reserved for "nothing saved yet".
+    u64::from_le_bytes(h.finalize().as_bytes()[..8].try_into().unwrap_or([0; 8])) | 1
+}
+
+impl TState {
+    fn as_str_hist(self) -> &'static str {
+        match self {
+            TState::Done => "d",
+            TState::Declined => "x",
+            TState::Cancelled => "c",
+            TState::Failed => "f",
+            _ => "-",
+        }
+    }
+}
+
+fn load_history(dir: &std::path::Path) -> HashMap<String, Transfer> {
+    let recs: Vec<HistoryRec> = store::load_json(&dir.join("history.json")).unwrap_or_default();
+    recs.into_iter()
+        .filter(|r| r.state.finished())
+        .take(MAX_HISTORY)
+        .map(|r| {
+            let mut t = Transfer::new(r.id.clone(), r.peer, r.outgoing, r.name, r.state);
+            t.restored_files = r.file_count;
+            t.total = r.total;
+            t.transferred = if r.state == TState::Done { r.total } else { 0 };
+            t.error = r.error;
+            t.manifest_hash = r.manifest_hash;
+            t.signature_ok = (r.state == TState::Done).then_some(true);
+            t.saved_path = r.saved_path;
+            t.created_at = r.created_at;
+            t.batch = r.batch;
+            t.room = r.room;
+            t.reply_to = r.reply_to;
+            t.feedback = r.feedback;
+            (r.id, t)
+        })
+        .collect()
 }
 
 fn display_name(p: &std::path::Path) -> String {
@@ -1994,6 +2296,7 @@ async fn monitor_loop(node: Shared) {
             if inner.transfers.values().any(|t| t.state == TState::Active) {
                 changed = true;
             }
+            node.save_history(&mut inner);
         }
         if changed {
             node.changed();
@@ -2400,6 +2703,7 @@ async fn run_session(
         peer.name = name;
     }
     node.sync_rooms(&key);
+    node.flush_feedback(&key);
     node.changed();
     info!(%id, "session established");
 
@@ -2545,11 +2849,11 @@ fn offer(
     swarm: Option<SwarmMeta>,
 ) -> Result<()> {
     let total = mfiles.iter().map(|f| f.size).sum();
-    let name = node
+    let (name, reply_to) = node
         .lock()
         .transfers
         .get(tid)
-        .map(|t| t.name.clone())
+        .map(|t| (t.name.clone(), t.reply_to.clone()))
         .unwrap_or_default();
     let manifest = Manifest {
         v: 1,
@@ -2595,6 +2899,7 @@ fn offer(
             manifest: raw,
             signature: sig_hex,
             room,
+            reply_to,
         },
     )?;
     Ok(())

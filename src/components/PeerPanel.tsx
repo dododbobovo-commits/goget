@@ -20,7 +20,7 @@ import {
 import { OwnedRoom, PeerView, TransferView, api, shortId, peerLabel, FINISHED, isMobile } from "../api";
 import { pickFiles, pickFolder, canPickFolder } from "../pick";
 import { Avatar, Badge, Button, IconButton, Modal, Tabs, useAction, useToast } from "./ui";
-import { TransferRow } from "./TransferRow";
+import { TransferRow, attachmentsOf } from "./TransferRow";
 
 export function PeerPanel({
   peer,
@@ -65,6 +65,7 @@ export function PeerPanel({
   });
 
   const hasFinished = transfers.some((t) => FINISHED.includes(t.state));
+  const attach = attachmentsOf(transfers);
 
   return (
     <div className="relative flex min-w-0 flex-1 flex-col bg-bg">
@@ -204,9 +205,11 @@ export function PeerPanel({
                       : "Этот человек не в избранном. Отправьте заявку, чтобы встречаться и приглашать его в комнаты."}
               </div>
             )}
-            {transfers.map((t) => (
-              <TransferRow key={t.id} t={t} />
-            ))}
+            {transfers
+              .filter((t) => !(t.replyTo && transfers.some((p) => p.id === t.replyTo)))
+              .map((t) => (
+                <TransferRow key={t.id} t={t} attachments={attach.get(t.id)} />
+              ))}
           </div>
         </div>
       ) : (

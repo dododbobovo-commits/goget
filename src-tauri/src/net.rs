@@ -12,7 +12,7 @@ fn alpns() -> Vec<Vec<u8>> {
     vec![ALPN.to_vec(), SWARM_ALPN.to_vec()]
 }
 
-pub async fn bind(secret: SecretKey, relay_url: &str) -> Result<Endpoint> {
+pub async fn bind(secret: SecretKey, relay_url: &str, relay_only: bool) -> Result<Endpoint> {
     // N0 preset: rustls crypto provider, DNS/pkarr address lookup and the public relays.
     let mut builder = Endpoint::builder(presets::N0)
         .secret_key(secret)
@@ -20,6 +20,10 @@ pub async fn bind(secret: SecretKey, relay_url: &str) -> Result<Endpoint> {
     if !relay_url.trim().is_empty() {
         let url: RelayUrl = relay_url.trim().parse().context("неверный адрес релея")?;
         builder = builder.relay_mode(RelayMode::custom([url]));
+    }
+    if relay_only {
+        // No UDP sockets: no hole punching and no direct paths, peers only ever see the relay.
+        builder = builder.clear_ip_transports();
     }
     Ok(builder.bind().await?)
 }

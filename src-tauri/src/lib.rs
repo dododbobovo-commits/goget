@@ -120,6 +120,21 @@ async fn send_to_many(
         .map_err(err)
 }
 
+/// Answer a received build. Returns whether the answer already reached the sender.
+#[tauri::command]
+async fn send_feedback(
+    n: State<'_, AppNode>,
+    transfer_id: String,
+    verdict: proto::Verdict,
+    text: String,
+    paths: Vec<String>,
+) -> Res<bool> {
+    n.get()
+        .await?
+        .send_feedback(&transfer_id, verdict, &text, paths)
+        .map_err(err)
+}
+
 #[tauri::command]
 async fn create_room(n: State<'_, AppNode>, name: String, max_members: u32) -> Res<String> {
     n.get().await?.create_room(&name, max_members).map_err(err)
@@ -323,6 +338,7 @@ pub fn run() {
             rename_peer,
             send_paths,
             send_to_many,
+            send_feedback,
             create_room,
             set_room_slots,
             friend_request,

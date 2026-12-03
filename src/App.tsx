@@ -445,6 +445,21 @@ function SettingsModal({ onClose, welcome }: { onClose: () => void; welcome: boo
                 className={`${input} font-mono text-xs`}
               />
             </Field>
+            <label className="flex cursor-pointer items-start gap-2.5 rounded-[var(--radius-ctl)] border border-line p-2.5 hover:bg-hover">
+              <input
+                type="checkbox"
+                checked={s.relayOnly}
+                onChange={(e) => setS({ ...s, relayOnly: e.target.checked })}
+                className="mt-0.5 h-4 w-4 shrink-0 cursor-pointer accent-[var(--color-accent)]"
+              />
+              <span className="text-xs leading-snug">
+                <span className="font-medium text-ink">Только через релей — скрыть мой IP</span>
+                <span className="block text-mute">
+                  Собеседники видят адрес релея, а не ваш. Данные по-прежнему шифруются из конца в конец, но скорость
+                  ниже. Нужен перезапуск.
+                </span>
+              </span>
+            </label>
           </>
         )}
         <div className="flex justify-end gap-2 pt-1">
@@ -499,7 +514,14 @@ function useNotifications(state: AppState, toast: (k: "ok" | "error" | "info", t
       for (const t of state.transfers) {
         const from = state.peers.find((p) => p.id === t.peerId);
         if (t.state === "incoming") notify(`t:${t.id}`, `${from ? peerLabel(from) : "Собеседник"} отправляет файл`, `${t.name} · ${formatBytes(t.total)}`, "info");
-        if (t.state === "done" && !t.outgoing) notify(`d:${t.id}`, "Файл получен", t.name, "ok");
+        if (t.state === "done" && !t.outgoing && !t.replyTo) notify(`d:${t.id}`, "Файл получен", t.name, "ok");
+        if (t.outgoing && t.feedback)
+          notify(
+            `fb:${t.id}:${t.feedback.ts}`,
+            `${from ? peerLabel(from) : "Тестировщик"}: ${t.feedback.verdict === "pass" ? "работает" : t.feedback.verdict === "fail" ? "есть проблемы" : "ответ"}`,
+            `${t.name}${t.feedback.text ? ` — ${t.feedback.text.slice(0, 80)}` : ""}`,
+            "info",
+          );
       }
       first.current = false;
     })();

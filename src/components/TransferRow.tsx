@@ -1,7 +1,9 @@
-import { File, Folder, ArrowUp, ArrowDown, Check, X, ShieldCheck, ShieldAlert, FolderOpen, Loader2, ExternalLink } from "lucide-react";
+import { useState } from "react";
+import { File, Folder, ArrowUp, ArrowDown, Check, X, ShieldCheck, ShieldAlert, FolderOpen, Loader2, ExternalLink, MessageSquareReply, Paperclip } from "lucide-react";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import { TransferView, formatBytes, api, isMobile, FINISHED } from "../api";
 import { Badge, Button, IconButton, ProgressBar, useAction } from "./ui";
+import { FeedbackLine, FeedbackModal } from "./Feedback";
 
 const stateText: Record<string, string> = {
   preparing: "считаю хеши",
@@ -16,8 +18,10 @@ const stateText: Record<string, string> = {
   failed: "ошибка",
 };
 
-export function TransferRow({ t, peerName }: { t: TransferView; peerName?: string }) {
+export function TransferRow({ t, peerName, attachments = [] }: { t: TransferView; peerName?: string; attachments?: TransferView[] }) {
   const [busy, run] = useAction();
+  const [answering, setAnswering] = useState(false);
+  const canAnswer = !t.outgoing && t.state === "done" && !t.replyTo;
   const pct = t.total > 0 ? (t.transferred / t.total) * 100 : 0;
   const finished = FINISHED.includes(t.state);
   const live = ["preparing", "queued", "active", "verifying"].includes(t.state);
@@ -41,6 +45,11 @@ export function TransferRow({ t, peerName }: { t: TransferView; peerName?: strin
 
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-1.5">
+            {t.replyTo && (
+              <span title="Вложение к ответу на сборку">
+                <Paperclip size={12} className="shrink-0 text-mute" />
+              </span>
+            )}
             <span className="truncate font-medium" title={t.name}>
               {t.name}
             </span>
@@ -81,7 +90,12 @@ export function TransferRow({ t, peerName }: { t: TransferView; peerName?: strin
           </div>
         </div>
 
-        <div className={`flex shrink-0 items-center gap-1 ${incoming ? "max-sm:w-full max-sm:justify-end" : ""}`}>
+        <div className={`flex shrink-0 items-center gap-1 ${incoming || canAnswer ? "max-sm:w-full max-sm:justify-end" : ""}`}>
+          {canAnswer && (
+            <Button size="sm" variant={t.feedback ? "ghost" : "subtle"} onClick={() => setAnswering(true)} title="Отправить результат проверки этой сборки">
+              <MessageSquareReply size={13} /> {t.feedback ? "Изменить ответ" : "Ответить"}
+            </Button>
+          )}
           {incoming && (
             <>
               <Button size="sm" variant="ok" loading={busy} onClick={() => run(() => api.respondOffer(t.id, true))}>
@@ -119,6 +133,15 @@ export function TransferRow({ t, peerName }: { t: TransferView; peerName?: strin
       {t.error && finished && t.state !== "done" && (
         <div className="mt-1.5 text-xs text-bad">{t.error}</div>
       )}
+      {t.feedback && <FeedbackLine fb={t.feedback} mine={!t.outgoing} />}
+      {attachments.length > 0 && (
+        <div className="mt-2 space-y-1.5 border-l-2 border-line pl-2">
+          {attachments.map((a) => (
+            <TransferRow key={a.id} t={a} />
+          ))}
+        </div>
+      )}
+      {answering && <FeedbackModal t={t} onClose={() => setAnswering(false)} />}
       {incoming && t.manifestHash && (
         <div className="mt-1.5 truncate font-mono text-[11px] text-mute" title={t.manifestHash}>
           BLAKE3 {t.manifestHash.slice(0, 24)}…
@@ -128,7 +151,14 @@ export function TransferRow({ t, peerName }: { t: TransferView; peerName?: strin
   );
 }
 
-function plural(n: number, one: string, few: string, many: string) {
+/** Attachments to answers, by the build they answer. */
+export function attachmentsOf(all: TransferView[]): Map<string, TransferView[]> {
+  const m = new Map<string, TransferView[]>();
+  for (const t of all) if (t.replyTo) m.set(t.replyTo, [...(m.get(t.replyTo) ?? []), t]);
+  return m;
+}
+
+export function plural(n: number, one: string, few: string, many: string) {
   const m10 = n % 10;
   const m100 = n % 100;
   const w = m10 === 1 && m100 !== 11 ? one : m10 >= 2 && m10 <= 4 && (m100 < 12 || m100 > 14) ? few : many;
