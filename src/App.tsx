@@ -165,6 +165,7 @@ export default function App() {
 
   return (
     <div className="flex h-full">
+      <UpdateBanner />
       {showSidebar && (
         <Sidebar
           ref={connectRef}
@@ -506,8 +507,24 @@ function SettingsModal({ onClose, welcome }: { onClose: () => void; welcome: boo
               </Field>
             </div>
             {!welcome && <PrivacyNote />}
-            {!welcome && !isMobile && (
-              <Field label={tr("Адрес обновлений")} hint={tr("Файл latest.json от того, кто распространяет GoGet. Пусто — приложение никуда не обращается за обновлениями.")}>
+            {!welcome && (
+              <label className="flex cursor-pointer items-start gap-2">
+                <input
+                  type="checkbox"
+                  checked={s.checkUpdates}
+                  onChange={(e) => setS({ ...s, checkUpdates: e.target.checked })}
+                  className="mt-0.5 h-4 w-4 shrink-0 cursor-pointer accent-[var(--color-accent)]"
+                />
+                <span className="text-xs leading-snug">
+                  <span className="font-medium text-ink">{tr("Проверять обновления при запуске")}</span>
+                  <span className="block text-mute">
+                    {tr("Один запрос к GitHub (видит ваш IP). Устанавливаются только файлы с подписью разработчика.")}
+                  </span>
+                </span>
+              </label>
+            )}
+            {!welcome && (
+              <Field label={tr("Адрес обновлений")} hint={tr("Свой файл latest.json. Пусто — релизы GoGet на GitHub.")}>
                 <input
                   autoComplete="off"
                   value={s.updateUrl}
@@ -518,7 +535,7 @@ function SettingsModal({ onClose, welcome }: { onClose: () => void; welcome: boo
                 />
               </Field>
             )}
-            {!welcome && <AboutBox updateUrl={s.updateUrl} />}
+            {!welcome && <AboutBox />}
           </>
         )}
         <div className="flex justify-end gap-2 pt-1">
@@ -560,12 +577,55 @@ function PrivacyNote() {
   );
 }
 
-function AboutBox({ updateUrl }: { updateUrl: string }) {
+/** Install label: desktop replaces itself and restarts; Android opens the system installer. */
+const installLabel = (v: string) =>
+  isMobile ? trf("Скачать и установить {v}", { v }) : trf("Установить {v} и перезапустить", { v });
+
+/** Startup check (when enabled): a small card with the new version, dismissable. */
+function UpdateBanner() {
+  const [update, setUpdate] = useState<UpdateInfo | null>(null);
+  const [busy, run] = useAction();
+  useEffect(() => {
+    let alive = true;
+    (async () => {
+      try {
+        const s = await api.settings();
+        if (!s.checkUpdates || !(await api.updateSource())) return;
+        const u = await api.checkUpdate();
+        if (alive) setUpdate(u);
+      } catch {
+        // Offline or no release yet: stay quiet, the manual check in Settings shows errors.
+      }
+    })();
+    return () => {
+      alive = false;
+    };
+  }, []);
+  if (!update) return null;
+  return (
+    <div className="fixed right-3 bottom-3 z-40 w-72 rounded-[var(--radius-card)] border border-line bg-panel p-3 text-xs shadow-lg" role="status">
+      <div className="font-medium text-ink">{trf("Доступна версия {v}", { v: update.version })}</div>
+      {update.notes && <div className="selectable mt-1 max-h-24 overflow-auto whitespace-pre-wrap text-mute">{update.notes}</div>}
+      <div className="mt-2 flex justify-end gap-2">
+        <Button type="button" size="sm" variant="ghost" onClick={() => setUpdate(null)}>
+          {tr("Позже")}
+        </Button>
+        <Button type="button" size="sm" variant="primary" loading={busy} onClick={() => run(() => api.installUpdate())}>
+          {tr("Обновить")}
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+function AboutBox() {
   const [version, setVersion] = useState("");
+  const [source, setSource] = useState(false);
   const [update, setUpdate] = useState<UpdateInfo | null | undefined>(undefined);
   const [busy, run] = useAction();
   useEffect(() => {
     api.appVersion().then(setVersion).catch(() => {});
+    api.updateSource().then(setSource).catch(() => {});
   }, []);
   return (
     <div className="flex flex-wrap items-center gap-2 text-xs text-mute">
@@ -582,7 +642,7 @@ function AboutBox({ updateUrl }: { updateUrl: string }) {
       >
         {tr("Сохранить диагностику")}
       </Button>
-      {!isMobile && updateUrl.trim() && (
+      {source && (
         <>
           {update ? (
             <Button
@@ -593,7 +653,7 @@ function AboutBox({ updateUrl }: { updateUrl: string }) {
               onClick={() => run(() => api.installUpdate())}
               title={update.notes ?? undefined}
             >
-              {tr("Установить ")}{update.version}{tr(" и перезапустить")}
+              {installLabel(update.version)}
             </Button>
           ) : (
             <Button

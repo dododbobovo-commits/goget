@@ -8,6 +8,7 @@ pub mod proto;
 mod sas;
 pub mod store;
 pub mod swarm;
+pub mod update;
 
 use std::sync::Arc;
 
@@ -32,6 +33,11 @@ impl AppNode {
 }
 
 type Res<T> = Result<T, String>;
+
+#[cfg(target_os = "android")]
+fn es(e: impl std::fmt::Display) -> String {
+    e.to_string()
+}
 
 fn err(e: anyhow::Error) -> String {
     format!("{e:#}")
@@ -140,12 +146,61 @@ async fn send_feedback(
         .map_err(err)
 }
 
-/// Available update from the user's update URL, if any (desktop; signed packages only).
+/// Available update (signed packages only). Source: the user's update URL, otherwise the
+/// project's GitHub Releases baked in at build time.
 #[derive(serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 struct UpdateInfo {
     version: String,
     notes: Option<String>,
+}
+
+async fn update_endpoint(n: &State<'_, AppNode>) -> Res<String> {
+    update::endpoint(&n.get().await?.settings().update_url)
+        .ok_or_else(|| "адрес обновлений не задан в настройках".to_string())
+}
+
+/// Whether this build knows where to look for updates (built-in or user URL).
+#[tauri::command]
+async fn update_available_source(n: State<'_, AppNode>) -> Res<bool> {
+    Ok(update_endpoint(&n).await.is_ok())
+}
+
+#[cfg(target_os = "android")]
+async fn android_latest(
+    app: &tauri::AppHandle,
+    n: &State<'_, AppNode>,
+) -> Res<Option<(update::Latest, update::PlatformFile)>> {
+    let url = update_endpoint(n).await?;
+    let a = app.clone();
+    let path = tokio::task::spawn_blocking(move || keepalive::download(&a, &url, "latest.json"))
+        .await
+        .map_err(es)?
+        .map_err(|e| format!("не удалось проверить обновления: {e}"))?;
+    let bytes = std::fs::read(&path).map_err(es)?;
+    let latest = update::Latest::parse(&bytes).map_err(es)?;
+    if !update::newer(&latest.version, env!("CARGO_PKG_VERSION")) {
+        return Ok(None);
+    }
+    let Some(file) = latest.android().cloned() else {
+        return Ok(None);
+    };
+    if !file.url.starts_with("https://") {
+        return Err("адрес APK должен быть https".into());
+    }
+    Ok(Some((latest, file)))
+}
+
+#[cfg(target_os = "android")]
+fn updater_pubkey(app: &tauri::AppHandle) -> Res<String> {
+    app.config()
+        .plugins
+        .0
+        .get("updater")
+        .and_then(|u| u.get("pubkey"))
+        .and_then(|k| k.as_str())
+        .map(String::from)
+        .ok_or_else(|| "в сборке нет ключа обновлений".to_string())
 }
 
 #[cfg(desktop)]
@@ -154,10 +209,7 @@ async fn find_update(
     n: &State<'_, AppNode>,
 ) -> Res<Option<tauri_plugin_updater::Update>> {
     use tauri_plugin_updater::UpdaterExt;
-    let url = n.get().await?.settings().update_url;
-    if url.is_empty() {
-        return Err("адрес обновлений не задан в настройках".into());
-    }
+    let url = update_endpoint(n).await?;
     let url = url
         .parse()
         .map_err(|_| "неверный адрес обновлений".to_string())?;
@@ -180,10 +232,17 @@ async fn check_update(app: tauri::AppHandle, n: State<'_, AppNode>) -> Res<Optio
             notes: u.body.clone(),
         }))
     }
-    #[cfg(mobile)]
+    #[cfg(target_os = "android")]
+    {
+        Ok(android_latest(&app, &n).await?.map(|(l, _)| UpdateInfo {
+            version: l.version,
+            notes: l.notes,
+        }))
+    }
+    #[cfg(target_os = "ios")]
     {
         let _ = (app, n);
-        Err("на телефоне обновление ставится новым APK".into())
+        Err("обновления на iOS не поддерживаются".into())
     }
 }
 
@@ -203,10 +262,39 @@ async fn install_update(app: tauri::AppHandle, n: State<'_, AppNode>) -> Res<()>
         }
         app.restart();
     }
-    #[cfg(mobile)]
+    #[cfg(target_os = "android")]
+    {
+        let Some((latest, file)) = android_latest(&app, &n).await? else {
+            return Err("обновлений нет".into());
+        };
+        let key = updater_pubkey(&app)?;
+        let name = format!("GoGet-{}.apk", update::safe_version(&latest.version));
+        let a = app.clone();
+        let url = file.url.clone();
+        let n2 = name.clone();
+        let tmp = tokio::task::spawn_blocking(move || keepalive::download(&a, &url, &n2))
+            .await
+            .map_err(es)?
+            .map_err(es)?;
+        let data = std::fs::read(&tmp).map_err(es)?;
+        let checked = update::verify(&key, &file.signature, &data);
+        if checked.is_err() {
+            let _ = std::fs::remove_file(&tmp);
+        }
+        checked.map_err(err)?;
+        let dir = platform::downloads_dir(&app).ok_or("нет папки загрузок")?;
+        std::fs::create_dir_all(&dir).map_err(es)?;
+        let dest = dir.join(&name);
+        std::fs::write(&dest, &data).map_err(es)?;
+        let _ = std::fs::remove_file(&tmp);
+        // Opens the system installer; Android itself refuses an APK not signed by our key.
+        platform::open_received(&app, &dest.to_string_lossy()).map_err(es)?;
+        Ok(())
+    }
+    #[cfg(target_os = "ios")]
     {
         let _ = (app, n);
-        Err("на телефоне обновление ставится новым APK".into())
+        Err("обновления на iOS не поддерживаются".into())
     }
 }
 
@@ -459,6 +547,7 @@ pub fn run() {
             send_feedback,
             check_update,
             install_update,
+            update_available_source,
             app_version,
             save_diagnostics,
             export_answers,

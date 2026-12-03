@@ -105,7 +105,6 @@ const EN: Record<string, string> = {
   "Удалить": "Delete",
   "Файлы": "Files",
   "ждёт отправки": "waiting to be sent",
-  "и перезапустить": "and restart",
   "из": "of",
   "не в сети — сборка уйдёт, как только они подключатся (GoGet у вас должен быть запущен).":
     "offline — the build leaves as soon as they connect (keep GoGet running).",
@@ -332,8 +331,15 @@ const EN: Record<string, string> = {
   "Участники ·": "Members ·",
   "Участники получают куски сборки и друг от друга; первым в очереди достаётся больше вашей скорости":
     "Members also get pieces from each other; the first in the queue get more of your bandwidth",
-  "Файл latest.json от того, кто распространяет GoGet. Пусто — приложение никуда не обращается за обновлениями.":
-    "latest.json from whoever distributes GoGet. Empty = the app never checks for updates.",
+  "Свой файл latest.json. Пусто — релизы GoGet на GitHub.": "Your own latest.json. Empty = GoGet releases on GitHub.",
+  "Проверять обновления при запуске": "Check for updates at start",
+  "Один запрос к GitHub (видит ваш IP). Устанавливаются только файлы с подписью разработчика.":
+    "One request to GitHub (it sees your IP). Only files signed by the developer are installed.",
+  "Скачать и установить {v}": "Download and install {v}",
+  "Установить {v} и перезапустить": "Install {v} and restart",
+  "Доступна версия {v}": "Version {v} is available",
+  "Позже": "Later",
+  "Обновить": "Update",
   "Файл получен": "File received",
   "Файлы идут напрямую между устройствами, шифруются (QUIC + TLS 1.3), подписываются ключом отправителя и сверяются по BLAKE3.":
     "Files go directly between devices, encrypted (QUIC + TLS 1.3), signed by the sender's key and checked with BLAKE3.",

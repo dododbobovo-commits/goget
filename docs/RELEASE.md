@@ -21,29 +21,50 @@ keyPassword=...
 Без него релизный APK подписывается отладочным ключом — годится для тестировщиков, но обновить
 такой APK поверх версии с другим ключом нельзя (Android требует тот же ключ).
 
-## Выпуск
+## Выпуск через GitHub Releases
 
-1. Обновить версию в `package.json`, `src-tauri/Cargo.toml`, `src-tauri/tauri.conf.json` и
-   `CHANGELOG.md`.
-2. `git tag v0.9.0 && git push --tags` — CI соберёт Windows / Linux / macOS / Android. Если в
-   секретах есть `TAURI_SIGNING_PRIVATE_KEY`, рядом с установщиками появятся `.sig`.
-3. Собрать `latest.json` для обновлятора и выложить его вместе с установщиками на любой
-   HTTPS-хостинг (GitHub Releases, свой сервер):
+Обновления берутся из последнего релиза репозитория:
+`https://github.com/<владелец>/<репо>/releases/latest/download/latest.json`. Этот адрес CI вшивает
+в сборку (`GOGET_UPDATE_URL`); поле «Адрес обновлений» в настройках нужно только для своего
+сервера.
 
-   ```json
-   {
-     "version": "0.9.1",
-     "notes": "Что нового",
-     "pub_date": "2026-12-10T12:00:00Z",
-     "platforms": {
-       "windows-x86_64": { "signature": "<содержимое .sig>", "url": "https://…/GoGet_0.9.1_x64-setup.exe" },
-       "linux-x86_64": { "signature": "<…>", "url": "https://…/GoGet_0.9.1_amd64.AppImage" }
-     }
-   }
-   ```
+Один раз:
 
-4. Тестировщикам — адрес `latest.json` в «Настройки → Адрес обновлений». Приложение само ничего не
-   проверяет, пока адрес не задан.
+1. Репозиторий (или хотя бы его релизы) должен быть **публичным** — иначе тестировщики не скачают
+   ни `latest.json`, ни установщики.
+2. Секреты репозитория (Settings → Secrets and variables → Actions):
+   `TAURI_SIGNING_PRIVATE_KEY` — **содержимое** `%USERPROFILE%\.tauri\goget-updater.key`,
+   `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` — пустой, если ключ без пароля. По желанию — ключи Android и
+   сертификат Windows (см. таблицу выше).
+
+Каждый выпуск:
+
+1. Поднять версию в `package.json`, `src-tauri/Cargo.toml`, `src-tauri/tauri.conf.json`, дописать
+   раздел `## [x.y.z]` в `CHANGELOG.md` (он станет текстом «что нового»).
+2. `git tag vX.Y.Z && git push origin vX.Y.Z`.
+3. CI соберёт Windows / Linux / macOS / Android, подпишет файлы обновлений, соберёт `latest.json`
+   (`scripts/make-latest-json.mjs`) и опубликует релиз. Приложения увидят его при следующем запуске
+   (или по кнопке «Проверить обновления»).
+
+Что делает клиент: скачивает `latest.json`, сравнивает версию со своей; если новее — скачивает файл
+для своей платформы и **проверяет подпись** ключом из `tauri.conf.json`. Не совпала — файл не
+ставится. ПК: установщик ставит новую версию и перезапускает GoGet. Android: APK сохраняется в
+«Загрузки/GoGet» и открывается системный установщик (Android дополнительно требует, чтобы APK был
+подписан тем же ключом, что и установленный).
+
+Формат `latest.json` (собирается автоматически):
+
+```json
+{
+  "version": "0.9.1",
+  "notes": "Что нового",
+  "pub_date": "2026-12-10T12:00:00Z",
+  "platforms": {
+    "windows-x86_64": { "signature": "<содержимое .sig>", "url": "https://…/GoGet_0.9.1_x64-setup.exe" },
+    "android-aarch64": { "signature": "<…>", "url": "https://…/GoGet_0.9.1_arm64.apk" }
+  }
+}
+```
 
 Локально подписанные пакеты обновлений:
 

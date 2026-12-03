@@ -25,6 +25,30 @@ pub fn report<R: Runtime>(_app: &AppHandle<R>, _busy: usize) {
     android::report(_app, _busy);
 }
 
+/// Android: fetch an HTTPS URL into the app cache through the system TLS stack (no extra TLS
+/// code in the APK). Blocking; call from `spawn_blocking`.
+#[cfg(target_os = "android")]
+pub fn download<R: Runtime>(app: &AppHandle<R>, url: &str, name: &str) -> anyhow::Result<std::path::PathBuf> {
+    use tauri::Manager;
+    #[derive(serde::Serialize)]
+    struct Args<'a> {
+        url: &'a str,
+        name: &'a str,
+    }
+    #[derive(serde::Deserialize)]
+    struct Out {
+        path: String,
+    }
+    let h = app
+        .try_state::<android::Handle<R>>()
+        .ok_or_else(|| anyhow::anyhow!("плагин не загружен"))?;
+    let out: Out = h
+        .0
+        .run_mobile_plugin("download", Args { url, name })
+        .map_err(|e| anyhow::anyhow!("загрузка не удалась: {e}"))?;
+    Ok(out.path.into())
+}
+
 #[cfg(target_os = "android")]
 mod android {
     use std::sync::atomic::{AtomicBool, Ordering};

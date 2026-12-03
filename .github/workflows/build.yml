@@ -12,6 +12,13 @@ on:
 #   TAURI_SIGNING_PRIVATE_KEY, TAURI_SIGNING_PRIVATE_KEY_PASSWORD    - updater packages + latest.json
 #   ANDROID_KEYSTORE (base64 .jks), ANDROID_KEYSTORE_PASSWORD,
 #   ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD                          - release-signed APK
+#
+# A tag v* also publishes a GitHub Release with the installers, their .sig files and latest.json;
+# builds look for updates at .../releases/latest/download/latest.json of this repository
+# (the repository, or at least its releases, must be public for testers to reach them).
+
+env:
+  GOGET_UPDATE_URL: https://github.com/${{ github.repository }}/releases/latest/download/latest.json
 
 jobs:
   frontend:
@@ -121,6 +128,7 @@ jobs:
     runs-on: ubuntu-22.04
     env:
       HAS_KEYSTORE: ${{ secrets.ANDROID_KEYSTORE != '' }}
+      HAS_UPDATER_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY != '' }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -156,10 +164,43 @@ jobs:
           GOGET_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           GOGET_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: npx tauri android build --apk --target aarch64 --ci
+      - name: Name and sign the APK for the updater
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          mkdir -p dist-android
+          version=$(node -p "require('./package.json').version")
+          apk=$(ls src-tauri/gen/android/app/build/outputs/apk/*/release/*.apk | head -n1)
+          cp "$apk" "dist-android/GoGet_${version}_arm64.apk"
+          if [ "$HAS_UPDATER_KEY" = "true" ]; then
+            npx tauri signer sign "dist-android/GoGet_${version}_arm64.apk"
+          fi
       - uses: actions/upload-artifact@v4
         with:
           name: goget-android
-          path: src-tauri/gen/android/app/build/outputs/apk/**/*.apk
+          path: dist-android/*
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [frontend, desktop, android]
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+      - name: latest.json
+        run: node scripts/make-latest-json.mjs artifacts release "${GITHUB_REF_NAME}" "${GITHUB_REPOSITORY}"
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: release/*
+          fail_on_unmatched_files: true
+          prerelease: false
+          make_latest: true
+          generate_release_notes: true
 
   audit:
     runs-on: ubuntu-22.04

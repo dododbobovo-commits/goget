@@ -49,6 +49,13 @@ pub struct Settings {
     /// the device unless the user (or whoever distributes the build) sets it.
     #[serde(default)]
     pub update_url: String,
+    /// Look for a new version at start (default on). Off = no request to the update server.
+    #[serde(default = "yes")]
+    pub check_updates: bool,
+}
+
+fn yes() -> bool {
+    true
 }
 
 impl Settings {
@@ -72,6 +79,7 @@ impl Settings {
             relay_url: String::new(),
             relay_only: false,
             update_url: String::new(),
+            check_updates: true,
         }
     }
 }

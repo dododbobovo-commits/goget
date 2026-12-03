@@ -45,6 +45,7 @@ async fn start_at(lookup: &MemoryLookup, name: &str, root: PathBuf) -> TNode {
             relay_url: String::new(),
             relay_only: false,
             update_url: String::new(),
+            check_updates: true,
         },
     )
     .unwrap();

@@ -68,7 +68,11 @@ export function installDevMock() {
       case "get_state":
         return state;
       case "get_settings":
-        return { name: "Я", downloadDir: "/storage/emulated/0/Download/GoGet", relayUrl: "", relayOnly: false, updateUrl: "" };
+        return { name: "Я", downloadDir: "/storage/emulated/0/Download/GoGet", relayUrl: "", relayOnly: false, updateUrl: "", checkUpdates: true };
+      case "update_available_source":
+        return true;
+      case "check_update":
+        return { version: "0.9.1", notes: "Исправления" };
       case "app_version":
         return "0.9.0";
       case "send_feedback":

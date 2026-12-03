@@ -36,6 +36,7 @@ async fn start(lookup: &MemoryLookup, name: &str) -> T {
             relay_url: String::new(),
             relay_only: false,
             update_url: String::new(),
+            check_updates: true,
         },
     )
     .unwrap();

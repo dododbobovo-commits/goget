@@ -136,8 +136,10 @@ export interface Settings {
   relayUrl: string;
   /** Never connect directly: peers see only the relay, not our IP. Applied on restart. */
   relayOnly: boolean;
-  /** Where to look for signed updates (desktop). Empty = never check. */
+  /** Own latest.json URL; empty = the project's GitHub Releases built into the app. */
   updateUrl: string;
+  /** Check for a new version at start. */
+  checkUpdates: boolean;
 }
 
 export interface UpdateInfo {
@@ -194,6 +196,8 @@ export const api = {
   checkUpdate: () => invoke<UpdateInfo | null>("check_update"),
   installUpdate: () => invoke<void>("install_update"),
   appVersion: () => invoke<string>("app_version"),
+  /** Whether this build knows where to look for updates. */
+  updateSource: () => invoke<boolean>("update_available_source"),
   /** Writes a report into the downloads folder, resolves to its path. */
   saveDiagnostics: () => invoke<string>("save_diagnostics"),
   /** Answers of a hand-out as "csv" or "md" in the downloads folder, resolves to its path. */
