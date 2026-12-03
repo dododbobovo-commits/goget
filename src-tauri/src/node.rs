@@ -395,10 +395,14 @@ impl Inner {
         if c.name.is_empty() {
             c.name = name.to_string();
         }
-        if let Some(p) = self.peers.get_mut(peer)
-            && p.name.is_empty()
-        {
-            p.name = name.to_string();
+        if let Some(p) = self.peers.get_mut(peer) {
+            if p.name.is_empty() {
+                p.name = name.to_string();
+            }
+            // "You are no longer in their favourites" is stale once we are friends again.
+            if p.state == PState::Disconnected {
+                p.last_error = None;
+            }
         }
     }
     fn send_to(&self, peer: &str, msg: Msg) -> bool {

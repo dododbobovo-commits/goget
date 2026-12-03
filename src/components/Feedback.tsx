@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { CheckCircle2, XCircle, MessageSquare, Paperclip, X, Clock } from "lucide-react";
-import { Feedback, TransferView, Verdict, api, errText } from "../api";
+import { Feedback, TransferView, Verdict, api, errText, isMobile } from "../api";
 import { pickFiles } from "../pick";
 import { Badge, Button, IconButton, Modal, useToast } from "./ui";
 
@@ -88,6 +88,12 @@ export function FeedbackModal({ t, onClose }: { t: TransferView; onClose: () => 
                 type="button"
                 role="radio"
                 aria-checked={on}
+                // mousedown + preventDefault keeps the text field focused: the phone keyboard stays
+                // up and the sheet does not jump under the finger.
+                onMouseDown={(e) => {
+                  e.preventDefault();
+                  setVerdict(v);
+                }}
                 onClick={() => setVerdict(v)}
                 className={`flex h-14 cursor-pointer flex-col items-center justify-center gap-1 rounded-[var(--radius-ctl)] border text-xs font-medium transition ${
                   on ? tone : "border-line text-dim hover:bg-hover"
@@ -100,7 +106,7 @@ export function FeedbackModal({ t, onClose }: { t: TransferView; onClose: () => 
           })}
         </div>
         <textarea
-          autoFocus
+          autoFocus={!isMobile}
           value={text}
           maxLength={8000}
           onChange={(e) => setText(e.target.value)}
@@ -135,7 +141,7 @@ export function FeedbackModal({ t, onClose }: { t: TransferView; onClose: () => 
         </div>
         <div className="flex justify-end gap-2 pt-1">
           <Button onClick={onClose}>Отмена</Button>
-          <Button variant="primary" loading={busy} disabled={empty} onClick={submit}>
+          <Button variant="primary" loading={busy} disabled={empty} onMouseDown={(e) => e.preventDefault()} onClick={submit}>
             {t.feedback ? "Обновить ответ" : "Отправить ответ"}
           </Button>
         </div>

@@ -70,6 +70,10 @@ export function Modal({
   children: ReactNode;
   width?: string;
 }) {
+  // Close on a backdrop tap only if the press also *started* on the backdrop. On phones, tapping a
+  // button inside the sheet can hide the keyboard, the sheet slides down, and the synthesized
+  // mouse events land on the backdrop — that must not dismiss (and lose) what was typed.
+  const downOnBackdrop = useRef(false);
   useEffect(() => {
     if (!onClose) return;
     const h = (e: KeyboardEvent) => e.key === "Escape" && onClose();
@@ -80,7 +84,11 @@ export function Modal({
   return createPortal(
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4 animate-in max-sm:items-end max-sm:p-0"
-      onMouseDown={(e) => e.target === e.currentTarget && onClose?.()}
+      onPointerDown={(e) => (downOnBackdrop.current = e.target === e.currentTarget)}
+      onClick={(e) => {
+        if (downOnBackdrop.current && e.target === e.currentTarget) onClose?.();
+        downOnBackdrop.current = false;
+      }}
     >
       <div
         role="dialog"
