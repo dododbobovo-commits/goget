@@ -713,7 +713,8 @@ async fn hostile_peer_does_not_break_host() {
     )
     .await
     .unwrap();
-    uni.write_all(&[0u8; 1024]).await.unwrap();
+    // The host may stop this stream before we finish writing: that is the expected refusal.
+    let _ = uni.write_all(&[0u8; 1024]).await;
     let _ = uni.finish();
 
     wait_for("honest transfer completes untouched", 60, || {

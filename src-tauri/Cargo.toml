@@ -1,6 +1,6 @@
 [package]
 name = "goget"
-version = "0.9.2"
+version = "0.9.3"
 description = "GoGet — secure peer-to-peer file transfer"
 authors = ["GoGet"]
 edition = "2024"

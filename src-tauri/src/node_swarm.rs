@@ -165,10 +165,27 @@ fn ticket_ok(owner: &str, swarm: &str, member: &str, ticket: &str) -> bool {
 // Owner side
 // ---------------------------------------------------------------------------------------------
 
-/// Start seeding a build we are about to hand out.
-pub(super) fn host(node: &Shared, meta: &SwarmMeta, files: &[ManifestFile], sources: &[PathBuf]) {
+/// Start seeding a build we are about to hand out to the transfers `tids`.
+///
+/// The transfers are tied to the swarm here, under the same lock: offers go out one by one
+/// over the network, and until a transfer carries the swarm id the housekeeping tick would see
+/// an owner swarm nobody needs and drop it — members accepting later got "раздача уже закрыта".
+pub(super) fn host(
+    node: &Shared,
+    meta: &SwarmMeta,
+    files: &[ManifestFile],
+    sources: &[PathBuf],
+    tids: &[&str],
+) {
     let id = sw::swarm_id(meta, files);
     let mut inner = node.lock();
+    for tid in tids {
+        if let Some(t) = inner.transfers.get_mut(*tid)
+            && !t.state.finished()
+        {
+            t.swarm = Some(id.clone());
+        }
+    }
     if inner.swarms.contains_key(&id) {
         return;
     }

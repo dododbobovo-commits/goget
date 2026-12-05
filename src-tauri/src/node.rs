@@ -1789,7 +1789,8 @@ fn start_offers(
         match prepare(&node, &targets, paths, use_swarm).await {
             Ok((mfiles, sources, meta)) => {
                 if let Some(meta) = &meta {
-                    swarm_net::host(&node, meta, &mfiles, &sources);
+                    let tids: Vec<&str> = targets.iter().map(|(_, t)| t.as_str()).collect();
+                    swarm_net::host(&node, meta, &mfiles, &sources, &tids);
                 }
                 for (peer, tid) in &targets {
                     if let Err(e) = offer(

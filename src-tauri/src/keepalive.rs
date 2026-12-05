@@ -71,6 +71,36 @@ pub fn download<R: Runtime>(
     Ok(out.path.into())
 }
 
+/// Android: hand a verified APK (in the app cache) to the system installer. Returns `false`
+/// when Android first needs the "install unknown apps" permission (its settings screen is
+/// opened instead).
+#[cfg(target_os = "android")]
+pub fn install_apk<R: Runtime>(app: &AppHandle<R>, path: &std::path::Path) -> anyhow::Result<bool> {
+    use tauri::Manager;
+    #[derive(serde::Serialize)]
+    struct Args {
+        path: String,
+    }
+    #[derive(serde::Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Out {
+        needs_permission: bool,
+    }
+    let h = app
+        .try_state::<android::Handle<R>>()
+        .ok_or_else(|| anyhow::anyhow!("плагин не загружен"))?;
+    let out: Out = h
+        .0
+        .run_mobile_plugin(
+            "installApk",
+            Args {
+                path: path.to_string_lossy().into_owned(),
+            },
+        )
+        .map_err(|e| anyhow::anyhow!("установщик не открылся: {e}"))?;
+    Ok(!out.needs_permission)
+}
+
 #[cfg(target_os = "android")]
 mod android {
     use std::sync::atomic::{AtomicBool, Ordering};

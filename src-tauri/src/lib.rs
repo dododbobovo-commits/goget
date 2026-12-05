@@ -299,13 +299,19 @@ async fn install_update(app: tauri::AppHandle, n: State<'_, AppNode>) -> Res<()>
             let _ = std::fs::remove_file(&tmp);
         }
         checked.map_err(err)?;
-        let dir = platform::downloads_dir(&app).ok_or("нет папки загрузок")?;
-        std::fs::create_dir_all(&dir).map_err(es)?;
-        let dest = dir.join(&name);
-        std::fs::write(&dest, &data).map_err(es)?;
-        let _ = std::fs::remove_file(&tmp);
-        // Opens the system installer; Android itself refuses an APK not signed by our key.
-        platform::open_received(&app, &dest.to_string_lossy()).map_err(es)?;
+        // The verified APK stays in the app cache and goes to the system installer; Android
+        // itself also refuses an APK signed by a different key than the installed app.
+        let a = app.clone();
+        let started = tokio::task::spawn_blocking(move || keepalive::install_apk(&a, &tmp))
+            .await
+            .map_err(es)?
+            .map_err(err)?;
+        if !started {
+            return Err(
+                "Разрешите GoGet устанавливать приложения (экран настроек открыт) и нажмите «Обновить» ещё раз"
+                    .into(),
+            );
+        }
         Ok(())
     }
     #[cfg(target_os = "ios")]
